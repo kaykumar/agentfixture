@@ -12,7 +12,7 @@ build-backend = "hatchling.build"
 [project]
 name = "agentfixture-{name_dash}"
 version = "0.1.0"
-description = "A fake {title} for agentfixture: test AI agents without touching the real {title}."
+description = "A virtual {title} for agentfixture: test AI agents without touching the real {title}."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -29,7 +29,7 @@ dev = ["pytest>=8"]
 packages = ["src/agentfixture_{name}"]
 '''
 
-INIT = '''"""A fake {title} for agentfixture."""
+INIT = '''"""A virtual {title} for agentfixture."""
 
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from agentfixture.sdk import Component, Resource, State, ToolError, tool
 
 
 class Item(Resource):
-    """One record in the fake {title}. Rename it and add the fields the real service has."""
+    """One record in the virtual {title}. Rename it and add the fields the real service has."""
 
     __table__ = "items"
     __prefix__ = "item"
@@ -46,7 +46,7 @@ class Item(Resource):
 
 
 class {cls}(Component):
-    """A fake {title}: replace this line with what the agent can do here."""
+    """A virtual {title}: replace this line with what the agent can do here."""
 
     name = "{name}"
     resources = [Item]
@@ -89,7 +89,7 @@ def test_create_and_list():
 
 README = '''# agentfixture-{name_dash}
 
-A fake {title} for [agentfixture](https://github.com/kaykumar/agentfixture), so you can test AI agents
+A virtual {title} for [agentfixture](https://github.com/kaykumar/agentfixture), so you can test AI agents
 without touching the real {title}.
 
 ```python

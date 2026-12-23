@@ -183,7 +183,7 @@ agentfixture test                                        # conformance + parity 
 agentfixture record --against sandbox --scrub-secrets    # optional: capture real responses for fidelity tests
 ```
 
-`agentfixture dev` matters most for contributors. They see their fake in Studio, call tools by hand, post as a `Live()` human and watch the action log, all without writing an agent.
+`agentfixture dev` matters most for contributors. They see their component in Studio, call tools by hand, post as a `Live()` human and watch the action log, all without writing an agent.
 
 ## 6. CI, ownership and releases
 

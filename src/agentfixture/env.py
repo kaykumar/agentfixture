@@ -84,7 +84,7 @@ class EnvBuilder:
         self._agent = Person("agent", "Agent", "AI agent under test", "agent@example.test", "agent")
 
     def with_(self, *components: Component) -> "EnvBuilder":
-        """Add components (fake services) to the environment."""
+        """Add components (virtual services) to the environment."""
         self._components.extend(components)
         return self
 
@@ -130,7 +130,7 @@ class EnvBuilder:
 
 
 class Env:
-    """A blueprint for a fake world. Call ``run()`` for a fresh, isolated instance."""
+    """A blueprint for a virtual world. Call ``run()`` for a fresh, isolated instance."""
 
     def __init__(self, b: EnvBuilder):
         self.name = b._name

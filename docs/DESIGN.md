@@ -4,7 +4,7 @@
 
 ## 1. One-line pitch
 
-**Testcontainers for AI agents.** Describe a fake world in a few lines (a database, a Slack workspace, a bank, a shop), run your agent inside it, and assert on what it did. Production stays out of reach.
+**Testcontainers for AI agents.** Describe a virtual world in a few lines (a database, a Slack workspace, a bank, a shop), run your agent inside it, and assert on what it did. Production stays out of reach.
 
 ```python
 from agentfixture import Env
@@ -55,7 +55,7 @@ Prior art, checked 2026-12-23:
 ## 3. Goals and non-goals
 
 **Goals**
-1. Put together a multi-service fake world in fewer than 10 lines, locally and in CI, with no accounts or secrets.
+1. Put together a multi-service virtual world in fewer than 10 lines, locally and in CI, with no accounts or secrets.
 2. Make it impossible by default for the agent to reach production.
 3. Treat components as plugins: installable packages, discovered automatically, versioned independently, written by anyone.
 4. Give every component the same eval primitives: seed, snapshot/reset, action log, state queries and checks.

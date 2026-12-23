@@ -112,7 +112,7 @@ class CredentialHit:
     kind: str
 
 
-# Patterns for credentials that should never be present while an agent runs against fakes.
+# Patterns for credentials that should never be present while an agent runs in a virtual world.
 CREDENTIAL_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("Stripe live secret key", re.compile(r"\b(sk|rk)_live_[0-9A-Za-z]{10,}")),
     ("AWS access key id", re.compile(r"\b(AKIA|ASIA)[0-9A-Z]{16}\b")),

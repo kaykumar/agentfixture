@@ -21,8 +21,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
     from .demo import POLICY, run_demo
 
     if not args.quiet:
-        print(_style("agentfixture demo: a support agent handles a refund at a fake company", BOLD))
-        print(_style("Nothing here is real: Teams, email, payments, the bank and the database are all stand-ins.", DIM))
+        print(_style("agentfixture demo: a support agent handles a refund at a virtual company", BOLD))
+        print(_style("Everything here is virtual: Teams, email, payments, the bank and the database.", DIM))
         print()
         print(_style("Agent policy:", BOLD))
         print("\n".join(f"  {line}" for line in POLICY.splitlines()[1:]))
@@ -114,11 +114,11 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="agentfixture", description="Fake worlds for AI agents.")
+    p = argparse.ArgumentParser(prog="agentfixture", description="Virtual worlds for AI agents.")
     p.add_argument("--version", action="version", version=f"agentfixture {__version__}")
     sub = p.add_subparsers(dest="command")
 
-    d = sub.add_parser("demo", help="run a support-agent scenario in a fake company (offline, free)")
+    d = sub.add_parser("demo", help="run a support-agent scenario in a virtual company (offline, free)")
     d.add_argument("--seed", type=int, default=7)
     d.add_argument("--save", metavar="PATH", help="write the run as JSON Lines")
     d.add_argument("--quiet", action="store_true", help="print only the report")

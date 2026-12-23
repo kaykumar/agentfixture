@@ -1,6 +1,6 @@
 # Contributing to agentfixture
 
-Thanks for helping. The most useful thing you can add is a **component**: a fake version of a service
+Thanks for helping. The most useful thing you can add is a **component**: a virtual version of a service
 that agents use, such as Robinhood, Salesforce, Jira, Shopify, Zendesk, an airline, or a hospital EHR.
 
 ## Add a component
@@ -26,7 +26,7 @@ Then:
      Agents learn the most from realistic failures like over a limit, not found or insufficient funds.
    - Call `s.emit("yourservice.something", ...)` when people might react to what happened.
 3. **Match the real service.** Use the same tool names, argument names and error codes as the vendor's API or
-   MCP server where you can. That way an agent tested on your fake behaves the same way on the real thing.
+   MCP server where you can. That way an agent tested on your component behaves the same way on the real thing.
 4. **Pass conformance.** `agentfixture.testkit.conformance(YourComponent())` must pass. Add `examples`
    so it exercises your mutating tools.
 5. **Publish it** as `agentfixture-<name>` on PyPI, then open a PR adding it to the community list in the README.

@@ -1,4 +1,4 @@
-"""agentfixture: fake worlds for AI agents.
+"""agentfixture: virtual worlds for AI agents.
 
     from agentfixture import Env
     from agentfixture.components import Teams, Payments

@@ -1,4 +1,4 @@
-"""The ``agentfixture demo`` world: a support agent handling a refund at a fake company.
+"""The ``agentfixture demo`` world: a support agent handling a refund at a virtual company.
 
 Nothing here touches a real service. The "agent" is a deterministic script that
 calls tools exactly the way a model would, so the demo runs offline, for free,

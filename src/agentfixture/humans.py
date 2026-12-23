@@ -1,4 +1,4 @@
-"""Simulated people who live in the environment and act through the same fake services.
+"""Simulated people who live in the environment and act through the same virtual services.
 
 A ``Human`` has one identity across components (a chat handle, an email address)
 and a ``behaviour`` that decides how they react: ``Scripted`` rules for
