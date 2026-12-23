@@ -47,3 +47,4 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}   # empty -> Trusted Publishing
+          skip-existing: true   # re-running a release doesn't fail on files already on PyPI
