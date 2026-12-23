@@ -50,7 +50,9 @@ pytest
 - `src/agentfixture/components/` holds the built-in components.
 
 Keep the core's only dependency as pydantic. Optional features go behind extras (for example `agentfixture[mcp]`).
-Please add tests with every change. `pytest` should pass on Python 3.10 and later.
+Please add tests with every change. `pytest` should pass on Python 3.10 and later, and
+`pytest --cov=agentfixture` must stay at or above 90% coverage (unit and integration tests together;
+CI fails below that).
 
 ## Design
 

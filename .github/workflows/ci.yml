@@ -40,7 +40,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev]'
-      - run: pytest tests/unit -q --cov=agentfixture --cov-report=term-missing:skip-covered
+      - run: pytest tests/unit -q
 
   integration:
     name: integration (py${{ matrix.python }}, mcp ${{ matrix.mcp }})
@@ -62,6 +62,31 @@ jobs:
       - run: pytest tests/integration -q
       - name: Demo end to end
         run: agentfixture demo --save run.jsonl && test -s run.jsonl
+
+  coverage:
+    # Unit + integration together must cover at least 90% of the code (fail_under in pyproject.toml).
+    # Both mcp majors run because each exercises a different branch of the MCP server.
+    name: coverage (unit + integration, mcp ${{ matrix.mcp }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.10", mcp: "1.x", spec: "mcp>=1.2,<2" }
+          - { python: "3.13", mcp: "2.x", spec: "mcp>=2,<3" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e '.[dev]' "${{ matrix.spec }}"
+      - run: pytest tests -q --cov=agentfixture --cov-report=term-missing --cov-report=xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-mcp-${{ matrix.mcp }}
+          path: coverage.xml
+          retention-days: 7
 
   package:
     name: package (build, install the wheel, test it)

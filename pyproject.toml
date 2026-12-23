@@ -59,6 +59,15 @@ include = ["src", "tests", "examples", "docs", "README.md", "LICENSE", "CONTRIBU
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
+[tool.coverage.run]
+source = ["agentfixture"]
+
+[tool.coverage.report]
+fail_under = 90
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "if __name__ == .__main__.:"]
+
 [tool.ruff]
 line-length = 120
 target-version = "py310"
