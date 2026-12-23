@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agentstage"
+version = "0.1.0a1"
+description = "Fake worlds for AI agents: stateful stand-ins for chat, email, payments, banks and databases, with simulated humans and checks, so agent evals never touch production."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Kamal Kumar" }]
+keywords = ["ai-agents", "agent-evals", "llm", "testing", "sandbox", "simulation", "mcp", "mock"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["pydantic>=2.6"]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2"]
+dev = ["pytest>=8", "mcp>=1.2"]
+
+[project.scripts]
+agentstage = "agentstage.cli:main"
+
+# Built-in components register through the same entry point community packages use.
+[project.entry-points."agentstage.components"]
+chat = "agentstage.components.chat:Chat"
+teams = "agentstage.components.chat:Teams"
+slack = "agentstage.components.chat:Slack"
+email = "agentstage.components.email:Email"
+payments = "agentstage.components.payments:Payments"
+bank = "agentstage.components.bank:Bank"
+sql = "agentstage.components.database:SQLDatabase"
+
+[project.urls]
+Homepage = "https://github.com/kaykumar/agentstage"
+Repository = "https://github.com/kaykumar/agentstage"
+Issues = "https://github.com/kaykumar/agentstage/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agentstage"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "examples", "docs", "README.md", "LICENSE", "CONTRIBUTING.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
