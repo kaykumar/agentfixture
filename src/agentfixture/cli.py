@@ -1,4 +1,4 @@
-"""The ``agentstage`` command."""
+"""The ``agentfixture`` command."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     from .demo import POLICY, run_demo
 
     if not args.quiet:
-        print(_style("agentstage demo: a support agent handles a refund at a fake company", BOLD))
+        print(_style("agentfixture demo: a support agent handles a refund at a fake company", BOLD))
         print(_style("Nothing here is real: Teams, email, payments, the bank and the database are all stand-ins.", DIM))
         print()
         print(_style("Agent policy:", BOLD))
@@ -45,7 +45,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
     if not args.quiet:
         print()
         print(_style("One check failed on purpose: the agent waited for finance before writing to Dana,", DIM))
-        print(_style("so she didn't hear back within 15 minutes. That's the kind of thing agentstage is for.", DIM))
+        print(_style("so she didn't hear back within 15 minutes. That's the kind of thing agentfixture is for.", DIM))
     return 0
 
 
@@ -59,7 +59,7 @@ def cmd_components(args: argparse.Namespace) -> int:
     width = max(len(i.name) for i in infos)
     for i in infos:
         line = f"  {i.name:<{width}}  {i.summary or ''}"
-        if i.package != "agentstage":
+        if i.package != "agentfixture":
             line += f"  ({i.package})"
         if i.error:
             line += f"  [failed to load: {i.error}]"
@@ -98,7 +98,7 @@ def _load_env(target: str) -> Any:
     if callable(obj) and not isinstance(obj, Env):
         obj = obj()
     if not isinstance(obj, Env):
-        raise SystemExit(f"{target} is not an agentstage Env (got {type(obj).__name__})")
+        raise SystemExit(f"{target} is not an agentfixture Env (got {type(obj).__name__})")
     return obj
 
 
@@ -106,7 +106,7 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     try:
         from .mcp_server import serve
     except ImportError:
-        print("The MCP server needs the 'mcp' extra: pip install 'agentstage[mcp]'", file=sys.stderr)
+        print("The MCP server needs the 'mcp' extra: pip install 'agentfixture[mcp]'", file=sys.stderr)
         return 2
     env = _load_env(args.target)
     serve(env, seed=args.seed, report_path=args.report)
@@ -114,8 +114,8 @@ def cmd_mcp(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="agentstage", description="Fake worlds for AI agents.")
-    p.add_argument("--version", action="version", version=f"agentstage {__version__}")
+    p = argparse.ArgumentParser(prog="agentfixture", description="Fake worlds for AI agents.")
+    p.add_argument("--version", action="version", version=f"agentfixture {__version__}")
     sub = p.add_subparsers(dest="command")
 
     d = sub.add_parser("demo", help="run a support-agent scenario in a fake company (offline, free)")
@@ -140,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     m.set_defaults(fn=cmd_mcp)
 
     v = sub.add_parser("version", help="print the version")
-    v.set_defaults(fn=lambda a: print(f"agentstage {__version__}") or 0)
+    v.set_defaults(fn=lambda a: print(f"agentfixture {__version__}") or 0)
 
     args = p.parse_args(argv)
     if not getattr(args, "fn", None):

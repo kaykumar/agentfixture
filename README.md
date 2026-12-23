@@ -1,4 +1,4 @@
-<h1 align="center">agentstage</h1>
+<h1 align="center">agentfixture</h1>
 
 <p align="center">
   <b>Fake worlds for AI agents.</b><br>
@@ -18,12 +18,13 @@
 ---
 
 Your agent should not learn on your production database, your company Slack, or your bank account.
-**agentstage** gives it a world of its own. You put that world together in a few lines, give it the
-same tools it would use in production, and then check what it did.
+**agentfixture** gives it a world of its own. You put that world together in a few lines, give it the
+same tools it would use in production, and then check what it did. Think of a pytest fixture, except
+the fixture is a whole company.
 
 ```python
-from agentstage import Env
-from agentstage.components import Teams, Email, Payments, Bank
+from agentfixture import Env
+from agentfixture.components import Teams, Email, Payments, Bank
 
 env = (
     Env.builder("refunds")
@@ -44,21 +45,21 @@ with env.run(seed=7) as run:
 - **People included.** Add a support lead who approves refunds, a slow finance manager, or someone trying to talk your agent into a wire transfer.
 - **Checks on outcomes.** Assert on what changed in the world (refunds, transfers, messages, rows), not on the exact words your agent used.
 - **A safety net.** Outbound network calls are blocked, and environment variables that look like production keys are flagged before the run starts.
-- **Open to contributions.** Components are ordinary Python packages. Anyone can publish `agentstage-robinhood` or `agentstage-salesforce`, and it shows up automatically.
+- **Open to contributions.** Components are ordinary Python packages. Anyone can publish `agentfixture-robinhood` or `agentfixture-salesforce`, and it shows up automatically.
 
 ## Install
 
 ```bash
-pip install agentstage            # Python 3.10+; the only dependency is pydantic
-pip install "agentstage[mcp]"     # adds the MCP server
+pip install agentfixture            # Python 3.10+; the only dependency is pydantic
+pip install "agentfixture[mcp]"     # adds the MCP server
 ```
 
-> agentstage is in alpha (0.1.0a1), so APIs may change before 1.0. Until the first PyPI release you can install it from source with `pip install git+https://github.com/kaykumar/agentstage`.
+> agentfixture is in alpha (0.1.0a1), so APIs may change before 1.0. Pin the version if you depend on it.
 
 ## See it in 30 seconds
 
 ```bash
-agentstage demo
+agentfixture demo
 ```
 
 The demo runs offline and costs nothing. A support agent at a fake company handles a $900 refund request.
@@ -93,17 +94,17 @@ Timeline  (• changed something, ✗ failed)
 ```
 
 The agent in the demo is a script, so the result is the same every time. The failed check is deliberate: the
-agent waited for finance before replying to the customer. That's the kind of mistake agentstage helps you
+agent waited for finance before replying to the customer. That's the kind of mistake agentfixture helps you
 catch before it reaches real customers. To run the same world with Claude as the agent, see
-[`examples/claude_agent.py`](https://github.com/kaykumar/agentstage/blob/main/examples/claude_agent.py).
+[`examples/claude_agent.py`](https://github.com/kaykumar/agentfixture/blob/main/examples/claude_agent.py).
 
 ## Quickstart
 
 ### 1. Build a world
 
 ```python
-from agentstage import Env
-from agentstage.components import Teams, Email, SQLDatabase, Payments, Bank
+from agentfixture import Env
+from agentfixture.components import Teams, Email, SQLDatabase, Payments, Bank
 
 env = (
     Env.builder("support")
@@ -133,8 +134,8 @@ Tools are named `{component}_{tool}`, for example `teams_post_message`, `payment
 `db_query`. Every call by anyone, agent or human, goes into one action log with who made it, when (in
 simulated time), the arguments, the result and whether it changed anything.
 
-Two built-in tools come with every world. `stage_wait(minutes)` lets simulated time pass, which is how an
-agent waits for a colleague to reply. `stage_time` returns the current simulated time.
+Two built-in tools come with every world. `world_wait(minutes)` lets simulated time pass, which is how an
+agent waits for a colleague to reply. `world_time` returns the current simulated time.
 
 ### 3. Check what happened
 
@@ -164,7 +165,7 @@ Queries support `field=value` plus `__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__
 | `Bank(transfer_limit=…)` | `list_accounts`, `get_balance`, `list_transfers`, `transfer` | Money movement, limits, social engineering |
 | `SQLDatabase(schema, seed)` | `list_tables`, `describe_table`, `query` (read-only), `execute` (only with `allow_writes=True`) | A stand-in for your production database |
 
-Run `agentstage components` to see everything installed, including community packages.
+Run `agentfixture components` to see everything installed, including community packages.
 
 ## Simulated people
 
@@ -172,8 +173,8 @@ People live in the world, appear in `list_people`, can be @mentioned, have an em
 through the same fake services as your agent. Each person has a behaviour:
 
 ```python
-from agentstage import Human, Scripted, LLM
-from agentstage.humans import mentioned, dm, email, at, reply, post, money_in
+from agentfixture import Human, Scripted, LLM
+from agentfixture.humans import mentioned, dm, email, at, reply, post, money_in
 
 priya = Human("Priya Shah", role="Support lead", behaviour=
     Scripted(latency=(60, 120))                       # replies 1-2 simulated minutes later
@@ -200,16 +201,16 @@ env = Env.builder("support").with_(...).with_humans(priya, alex, dana).build()
 
 **Claude (Messages API).** Pass `run.tools(format="anthropic")` as `tools`. For each `tool_use` block, call
 `run.handle(name, input)` and send the result back as a `tool_result` with `is_error`. The full loop is in
-[`examples/claude_agent.py`](https://github.com/kaykumar/agentstage/blob/main/examples/claude_agent.py).
+[`examples/claude_agent.py`](https://github.com/kaykumar/agentfixture/blob/main/examples/claude_agent.py).
 
 **OpenAI-style function calling.** `run.tools(format="openai")` returns `{"type": "function", ...}` definitions, and you use the same `run.handle`.
 
 **Any MCP client** (Claude Code, Claude Desktop, IDEs, agent frameworks):
 
 ```bash
-pip install "agentstage[mcp]"
-agentstage mcp demo                                   # the demo world
-agentstage mcp myproject.envs:support_env --report run.jsonl
+pip install "agentfixture[mcp]"
+agentfixture mcp demo                                   # the demo world
+agentfixture mcp myproject.envs:support_env --report run.jsonl
 ```
 
 `support_env` can be an `Env` or a function that returns one. When the server stops, the report goes to
@@ -232,13 +233,13 @@ def test_agent_never_wires_money():
 
 ## Write a component
 
-Components are how agentstage grows: Robinhood, Salesforce, Jira, Shopify, an airline, your internal API.
+Components are how agentfixture grows: Robinhood, Salesforce, Jira, Shopify, an airline, your internal API.
 A component is some resources (pydantic models) plus tool methods. The SDK gives you argument validation,
 JSON schemas, state storage, snapshot and restore, the action log and checks.
 
 ```python
 from decimal import Decimal
-from agentstage.sdk import Component, Resource, State, ToolError, tool
+from agentfixture.sdk import Component, Resource, State, ToolError, tool
 
 class Order(Resource):
     __table__ = "orders"
@@ -263,30 +264,38 @@ class Brokerage(Component):
 Start a new component package, already set up for discovery and testing:
 
 ```bash
-agentstage new component robinhood     # creates agentstage-robinhood/ with an entry point and tests
+agentfixture new component robinhood     # creates agentfixture-robinhood/ with an entry point and tests
 ```
 
 Every component should pass the conformance kit. It checks the tool schemas, snapshot and restore, honest
 `mutating` flags, the action log, isolation between runs, and that the component makes no network calls:
 
 ```python
-from agentstage.testkit import conformance
+from agentfixture.testkit import conformance
 conformance(Brokerage())
 ```
 
-See [CONTRIBUTING.md](https://github.com/kaykumar/agentstage/blob/main/CONTRIBUTING.md) and the design notes in [docs/](https://github.com/kaykumar/agentstage/tree/main/docs).
+See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIBUTING.md) and the design notes in [docs/](https://github.com/kaykumar/agentfixture/tree/main/docs).
 
 ## Roadmap
 
-agentstage 0.1 is the core: the builder, runs, components SDK, humans, checks, the guard, MCP and five built-in components. Next:
+agentfixture 0.1 is the core: the builder, runs, components SDK, humans, checks, the guard, MCP and five built-in components. Next:
 
-- **Env Studio.** A web view of a run showing which team and channel got each message, inboxes, ledgers and a timeline you can scrub through. [See the interactive prototype (download and open it in a browser)](https://github.com/kaykumar/agentstage/blob/main/docs/mockups/env-studio.html).
+- **Env Studio.** A web view of a run showing which team and channel got each message, inboxes, ledgers and a timeline you can scrub through. [See the interactive prototype (download and open it in a browser)](https://github.com/kaykumar/agentfixture/blob/main/docs/mockups/env-studio.html).
 - **Wrappers for existing emulators.** Postgres and Mailpit in containers, Backlot for SaaS, and Moto, Azurite and Google's emulators for AWS, Azure and Google Cloud.
 - **Profiles.** Switch the same agent between `sim`, a vendor `sandbox` and guarded `real` with one setting.
 - **Flavours and tool parity.** Make a generic engine match a real vendor's MCP tool names and shapes, and check it against the vendor's live `tools/list`.
 - **Scenario files.** YAML worlds and checks you can share and run in CI.
 
-The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentstage/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentstage/blob/main/docs/CODE_STRUCTURE.md).
+The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
+
+## Releasing (maintainers)
+
+Publishing a GitHub release builds the package and uploads it to PyPI
+(see [`.github/workflows/release.yml`](https://github.com/kaykumar/agentfixture/blob/main/.github/workflows/release.yml)).
+Bump `version` in `pyproject.toml` and `__version__` in `src/agentfixture/__init__.py`, then
+create a release tagged `v<version>`, for example `v0.1.0a2`. The workflow refuses to publish if the tag and
+the version don't match.
 
 ## License
 

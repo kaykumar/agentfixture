@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agentstage"
+name = "agentfixture"
 version = "0.1.0a1"
 description = "Fake worlds for AI agents: stateful stand-ins for chat, email, payments, banks and databases, with simulated humans and checks, so agent evals never touch production."
 readme = "README.md"
@@ -33,25 +33,25 @@ mcp = ["mcp>=1.2"]
 dev = ["pytest>=8", "mcp>=1.2"]
 
 [project.scripts]
-agentstage = "agentstage.cli:main"
+agentfixture = "agentfixture.cli:main"
 
 # Built-in components register through the same entry point community packages use.
-[project.entry-points."agentstage.components"]
-chat = "agentstage.components.chat:Chat"
-teams = "agentstage.components.chat:Teams"
-slack = "agentstage.components.chat:Slack"
-email = "agentstage.components.email:Email"
-payments = "agentstage.components.payments:Payments"
-bank = "agentstage.components.bank:Bank"
-sql = "agentstage.components.database:SQLDatabase"
+[project.entry-points."agentfixture.components"]
+chat = "agentfixture.components.chat:Chat"
+teams = "agentfixture.components.chat:Teams"
+slack = "agentfixture.components.chat:Slack"
+email = "agentfixture.components.email:Email"
+payments = "agentfixture.components.payments:Payments"
+bank = "agentfixture.components.bank:Bank"
+sql = "agentfixture.components.database:SQLDatabase"
 
 [project.urls]
-Homepage = "https://github.com/kaykumar/agentstage"
-Repository = "https://github.com/kaykumar/agentstage"
-Issues = "https://github.com/kaykumar/agentstage/issues"
+Homepage = "https://github.com/kaykumar/agentfixture"
+Repository = "https://github.com/kaykumar/agentfixture"
+Issues = "https://github.com/kaykumar/agentfixture/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agentstage"]
+packages = ["src/agentfixture"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src", "tests", "examples", "docs", "README.md", "LICENSE", "CONTRIBUTING.md"]

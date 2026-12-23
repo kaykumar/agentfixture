@@ -1,7 +1,7 @@
-"""agentstage: fake worlds for AI agents.
+"""agentfixture: fake worlds for AI agents.
 
-    from agentstage import Env
-    from agentstage.components import Teams, Payments
+    from agentfixture import Env
+    from agentfixture.components import Teams, Payments
 
     env = Env.builder("refunds").with_(Teams({"Support": ["refunds"]}), Payments()).deny_egress().build()
     with env.run(seed=7) as run:

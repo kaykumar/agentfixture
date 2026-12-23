@@ -1,6 +1,6 @@
 """Conformance checks every component should pass. Use it in a component's tests:
 
-    from agentstage.testkit import conformance
+    from agentfixture.testkit import conformance
     from my_package import MyComponent
 
     def test_conformance():

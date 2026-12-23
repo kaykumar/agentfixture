@@ -19,4 +19,4 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev]'
       - run: pytest -q
-      - run: agentstage demo --quiet
+      - run: agentfixture demo --quiet

@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from agentstage import Env
-from agentstage.sdk import Component, Query, Resource, State, ToolError, tool
+from agentfixture import Env
+from agentfixture.sdk import Component, Query, Resource, State, ToolError, tool
 
 
 class Note(Resource):
@@ -51,7 +51,7 @@ def test_resource_defaults():
 def test_tool_schema_and_names():
     with env().run() as run:
         names = [t["name"] for t in run.tools()]
-        assert "notes_add_note" in names and "stage_wait" in names
+        assert "notes_add_note" in names and "world_wait" in names
         add = next(t for t in run.tools() if t["name"] == "notes_add_note")
         assert add["input_schema"]["required"] == ["text"]
         assert "title" not in add["input_schema"]

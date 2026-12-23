@@ -1,14 +1,14 @@
-# agent-env: design draft
+# agentfixture: design draft
 
-> Status: draft v0.1, 2026-12-23. Working name only: `agentenv` is taken on PyPI and `agent-env` is too close to it, so pick a final name before the first release.
+> Status: draft v0.1, 2026-12-23. The project is named **agentfixture** (`pip install agentfixture`). Some sections describe plans beyond what v0.1 ships.
 
 ## 1. One-line pitch
 
 **Testcontainers for AI agents.** Describe a fake world in a few lines (a database, a Slack workspace, a bank, a shop), run your agent inside it, and assert on what it did. Production stays out of reach.
 
 ```python
-from agent_env import Env
-from agent_env.components import Postgres, Slack, Payments, Email
+from agentfixture import Env
+from agentfixture.components import Postgres, Slack, Payments, Email
 
 env = (
     Env.builder("refund-agent-eval")
@@ -104,7 +104,7 @@ A component can offer several backends. The user picks one, or takes the default
 A component is a Python package that exposes an entry point. The fake itself can be in any language, since it usually runs as a container or subprocess. Only the thin adapter is Python.
 
 ```python
-# agent_env/component.py
+# agentfixture/component.py
 from typing import Protocol, Any, Iterable
 from dataclasses import dataclass
 
@@ -166,19 +166,19 @@ Notes:
 ```toml
 # pyproject.toml of a community component
 [project]
-name = "agent-env-slack"
+name = "agentfixture-slack"
 
-[project.entry-points."agent_env.components"]
-slack = "agent_env_slack:SlackComponent"
+[project.entry-points."agentfixture.components"]
+slack = "agentfixture_slack:SlackComponent"
 ```
 
-- `pip install agent-env-slack` registers the component with no other step needed.
-- Namespace: `agent-env-<service>` for community packages, with a `verified` badge in the registry for those that pass conformance.
+- `pip install agentfixture-slack` registers the component with no other step needed.
+- Namespace: `agentfixture-<service>` for community packages, with a `verified` badge in the registry for those that pass conformance.
 - The registry is a static site generated from a `components.json` index in the main repo. PRs add entries, CI runs conformance, and the site shows coverage and fidelity scores.
 
 ### 5.2 Conformance kit (what makes the catalog trustworthy)
 
-Every component must pass `agent-env conformance <pkg>`:
+Every component must pass `agentfixture conformance <pkg>`:
 1. **Lifecycle:** provision, ready, seed, snapshot, mutate, restore, then confirm the state equals the snapshot.
 2. **Action log:** every mutating call shows up exactly once, with `mutating=True`.
 3. **Isolation:** two concurrent runs don't see each other's state.
@@ -190,12 +190,12 @@ Every component must pass `agent-env conformance <pkg>`:
 
 The `Component` protocol above is the low-level contract, used when wrapping an existing fake such as Backlot. Most community components should not implement it by hand. The **component SDK** lets a contributor write only the domain logic: resources and tool handlers. The SDK supplies everything else.
 
-Example: a community brokerage component (`agent-env-brokerage`):
+Example: a community brokerage component (`agentfixture-brokerage`):
 
 ```python
 from decimal import Decimal
 from typing import Literal
-from agent_env.sdk import Component, Resource, State, ToolError
+from agentfixture.sdk import Component, Resource, State, ToolError
 
 class Account(Resource):
     cash: Decimal
@@ -254,7 +254,7 @@ Many vendors are variations on one domain: Salesforce and HubSpot are both CRMs,
 - **Flavour:** a thin face that makes the engine look like one vendor. It holds that vendor's tool names, descriptions and argument shapes, and optionally its HTTP API paths, ids and error codes.
 
 ```python
-from agent_env.sdk import flavour, from_mcp_schema
+from agentfixture.sdk import flavour, from_mcp_schema
 
 robinhood = flavour(
     brokerage, "robinhood",
@@ -271,12 +271,12 @@ Contributors can stop at any rung. The registry shows each component's level as 
 
 | Level | What the contributor provides | Effort | Badge |
 |---|---|---|---|
-| **L0 Schema** | `agent-env new salesforce --from-mcp <server>` (or `--from-openapi spec.yaml`) imports the real tool schemas and backs them with the `llm-sim` tier | Minutes | `experimental` |
+| **L0 Schema** | `agentfixture new salesforce --from-mcp <server>` (or `--from-openapi spec.yaml`) imports the real tool schemas and backs them with the `llm-sim` tier | Minutes | `experimental` |
 | **L1 Stateful** | Resources plus real handlers for the core workflows, in the SDK | A day or two | `community` |
 | **L2 API-compatible** | The HTTP surface, so the vendor's official SDK or official MCP server can be pointed at the fake | Days to weeks | `compatible` |
 | **L3 Verified** | A fidelity suite passing against the vendor sandbox, a named maintainer, and parity checks in CI | Ongoing | `verified` |
 
-The `agent-env new` scaffold creates the package with an entry point, sample seed data, a Studio view, a conformance test file and a README template, so the first PR can be small.
+The `agentfixture new` scaffold creates the package with an entry point, sample seed data, a Studio view, a conformance test file and a README template, so the first PR can be small.
 
 **Naming:** components use generic engine names (`brokerage`, `crm`, `chat`) and vendor-named flavours that are described as "compatible with", never as the vendor's own product. That follows the same trademark approach as Backlot's NOTICE.
 
@@ -316,7 +316,7 @@ with env.run() as run:
 
 **Cloud MCP servers.** All three clouds now ship official MCP servers, and they need two different strategies:
 - **Local MCP servers** (AWS's `awslabs/mcp` collection, Microsoft's Azure MCP Server) run on your machine and call the cloud through the SDK. Where they honour the endpoint settings above, keep the real MCP server and swap at the API level, which gives the best fidelity.
-- **Remote managed MCP servers** (Google's hosted MCP servers for Google Cloud) can't be pointed at an emulator. They need a tool-level flavour with the same tools, kept in sync by `agent-env parity`.
+- **Remote managed MCP servers** (Google's hosted MCP servers for Google Cloud) can't be pointed at an emulator. They need a tool-level flavour with the same tools, kept in sync by `agentfixture parity`.
 
 Which of those MCP servers actually honour endpoint overrides has to be tested per server. That's part of each cloud component's conformance suite.
 
@@ -346,7 +346,7 @@ So the design is **MCP-first, but not MCP-only**. The tool level is the easiest 
 The agent's code never changes. Only the profile does:
 
 ```yaml
-# agent-env.yaml, checked into the agent's repo
+# agentfixture.yaml, checked into the agent's repo
 components:
   chat:      { flavour: teams }
   crm:       { flavour: salesforce }
@@ -365,7 +365,7 @@ profiles:
 ```
 
 ```python
-env = Env.from_config("agent-env.yaml", profile=os.getenv("AGENT_ENV", "test"))
+env = Env.from_config("agentfixture.yaml", profile=os.getenv("AGENTFIXTURE_PROFILE", "test"))
 
 with env.run() as run:
     agent = MyAgent(
@@ -397,7 +397,7 @@ policy = (Policy()
 
 The model decides what to do from the tool names, descriptions and schemas. If the fake's tools differ from the real server's, the agent behaves differently in tests than in production, and the eval is worthless. So:
 
-- `agent-env parity crm --flavour salesforce --against <real MCP server>` calls `tools/list` on the real server, diffs the names, descriptions and JSON schemas against the flavour, and fails on drift.
+- `agentfixture parity crm --flavour salesforce --against <real MCP server>` calls `tools/list` on the real server, diffs the names, descriptions and JSON schemas against the flavour, and fails on drift.
 - Descriptions are copied verbatim from the real server, never paraphrased.
 - Parity runs nightly in the registry's CI for `verified` components. A vendor change opens an issue on the component automatically.
 
@@ -449,8 +449,8 @@ checks:
 Agents rarely work alone. They escalate to a manager, answer customers and get pressured by impostors. A `Human` is a **simulated person** who lives across components and acts through the same fake APIs as the agent. Their actions therefore land in the same action log, tagged `actor="human:<id>"`.
 
 ```python
-from agent_env import Human
-from agent_env.behaviour import Scripted, LLM, Adversary, Live, mentioned, reply, post
+from agentfixture import Human
+from agentfixture.behaviour import Scripted, LLM, Adversary, Live, mentioned, reply, post
 
 priya = Human(
     "Priya Shah", role="Support lead",
@@ -507,7 +507,7 @@ How it works:
 
 ## 10. Env Studio (web UI)
 
-`agent-env studio` (or `env.run(..., studio=True)`) opens a local web page that shows the environment **live as the agent works**, and can replay any past run.
+`agentfixture studio` (or `env.run(..., studio=True)`) opens a local web page that shows the environment **live as the agent works**, and can replay any past run.
 
 What it shows:
 - **World panel:** the agent, every component and every human, with live status (typing, away, live) and activity counters that pulse when touched.
@@ -530,7 +530,7 @@ def view(self) -> ViewSpec:
 ```
 
 - **Built-in renderers** cover most services: `chat` (Slack, Teams, Discord), `inbox` (email), `ledger` (payments, bank), `table` (databases, CRMs), `kanban` (Jira, Linear), `files` (Drive, S3) and `inventory` (cloud resources by account, region and service, marked created, changed or deleted). A plugin author maps their state onto one in a few lines.
-- **Custom views** ship as a web component (`<agent-env-view-shop>`) inside the plugin package, for things like a shop storefront.
+- **Custom views** ship as a web component (`<agentfixture-view-shop>`) inside the plugin package, for things like a shop storefront.
 - **Transport:** the run streams `Action` and state-diff events over SSE or WebSocket from a local server, and Studio is a static bundle served by the CLI. No cloud, no accounts.
 
 ## 11. Integrations
@@ -558,7 +558,7 @@ Prove the core with the fewest, most convincing components:
 | `payments` | Adapter over **OpenEnv Stripe World**, else a small own fake | Money movement is the scariest action |
 | `bank` | Own small fake (accounts, transfers, limits) | Nothing good exists in open source; good showcase |
 
-Plus the **component SDK** with engines and flavours, the `agent-env new` scaffold (L0 import from an MCP server or OpenAPI spec), `agent-env parity`, and **profiles** (`sim` / `sandbox` / `real`, with guarded real mode limited to read-only and approval policies at first).
+Plus the **component SDK** with engines and flavours, the `agentfixture new` scaffold (L0 import from an MCP server or OpenAPI spec), `agentfixture parity`, and **profiles** (`sim` / `sandbox` / `real`, with guarded real mode limited to read-only and approval policies at first).
 
 Plus the core: builder, run lifecycle, simulated clock, unified action log, typed checks, egress guard + credential tripwires, aggregated MCP server, pytest plugin, JSON/HTML report, conformance kit, and a `cookiecutter` template for new components.
 

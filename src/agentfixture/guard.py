@@ -69,7 +69,7 @@ class EgressGuard:
                 host = host.decode()
             if not guard.host_allowed(host):
                 guard.on_block(str(host), port)
-                raise EgressBlocked(f"agentstage blocked a connection to {host}:{port} (deny_egress is on)")
+                raise EgressBlocked(f"agentfixture blocked a connection to {host}:{port} (deny_egress is on)")
             result = orig_getaddrinfo(host, port, *args, **kwargs)
             if host and str(host).lower() not in LOCAL_HOSTS:
                 for info in result:
@@ -81,7 +81,7 @@ class EgressGuard:
                 host, port = address[0], address[1]
                 if not guard.host_allowed(host):
                     guard.on_block(str(host), port)
-                    raise EgressBlocked(f"agentstage blocked a connection to {host}:{port} (deny_egress is on)")
+                    raise EgressBlocked(f"agentfixture blocked a connection to {host}:{port} (deny_egress is on)")
 
         def connect(sock: socket.socket, address: Any) -> Any:
             _check(sock, address)

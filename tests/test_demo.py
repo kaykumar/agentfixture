@@ -1,4 +1,4 @@
-from agentstage.demo import run_demo
+from agentfixture.demo import run_demo
 
 
 def test_demo_result():

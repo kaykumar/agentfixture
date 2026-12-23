@@ -29,9 +29,9 @@ from .spec import Action, Event, actor_handle
 
 MAX_TOOL_NAME = 64
 
-STAGE_TOOLS: list[dict[str, Any]] = [
+WORLD_TOOLS: list[dict[str, Any]] = [
     {
-        "name": "stage_wait",
+        "name": "world_wait",
         "description": (
             "Wait for simulated time to pass, for example while waiting for a colleague or customer to reply. "
             "Returns notifications for anything that happened while you waited."
@@ -43,7 +43,7 @@ STAGE_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "stage_time",
+        "name": "world_time",
         "description": "Get the current date and time.",
         "input_schema": {"type": "object", "properties": {}},
     },
@@ -212,7 +212,7 @@ class Run:
             for c in self.components.values():
                 c.provision(self)
             self._s0 = {name: c.snapshot() for name, c in self.components.items()}
-            self.record("stage", "run_started", {"env": self.env.name, "seed": self.seed}, actor="system")
+            self.record("world", "run_started", {"env": self.env.name, "seed": self.seed}, actor="system")
             for h in self.humans.values():
                 h.behaviour.start(h, self)
             self.advance(0)
@@ -238,13 +238,13 @@ class Run:
         self._heap.clear()
         self.clock.now = 0.0
         self.rng = random.Random(self.seed)
-        self.record("stage", "run_reset", {}, actor="system")
+        self.record("world", "run_reset", {}, actor="system")
         for h in self.humans.values():
             h.behaviour.start(h, self)
         self.advance(0)
 
     # -- the agent's side --------------------------------------------------
-    def tools(self, format: str = "anthropic", *, include_stage_tools: bool = True) -> list[dict[str, Any]]:
+    def tools(self, format: str = "anthropic", *, include_world_tools: bool = True) -> list[dict[str, Any]]:
         """Every tool in the environment, ready to hand to a model.
 
         ``format`` is ``"anthropic"`` (Messages API tools), ``"openai"`` (function tools) or ``"raw"``.
@@ -253,8 +253,8 @@ class Run:
         for c in self.components.values():
             for t in c.tools():
                 specs.append({"name": f"{c.name}_{t.name}", "description": t.description, "input_schema": t.input_schema})
-        if include_stage_tools:
-            specs.extend(copy.deepcopy(STAGE_TOOLS))
+        if include_world_tools:
+            specs.extend(copy.deepcopy(WORLD_TOOLS))
         if format in ("anthropic", "raw"):
             return specs
         if format == "openai":
@@ -268,14 +268,14 @@ class Run:
         """Call a tool as the agent: ``run.call("payments_create_refund", {...})``. Raises ToolError on failure."""
         if not self._started:
             raise RuntimeError("Start the run first: `with env.run() as run:`")
-        if name == "stage_wait":
-            return self._stage_wait(args or {})
-        if name == "stage_time":
+        if name == "world_wait":
+            return self._world_wait(args or {})
+        if name == "world_time":
             return {"now": self.clock.datetime.isoformat(), "elapsed": fmt_t(self.clock.now)}
         self.advance(self.env.tick)
         if name not in self._index:
             err = ToolError("unknown_tool", f"No tool named {name!r}")
-            self.record("stage", name, dict(args or {}), error=f"{err.code}: {err.message}")
+            self.record("world", name, dict(args or {}), error=f"{err.code}: {err.message}")
             raise err
         comp, tool = self._index[name]
         return self.components[comp].call(tool, args, actor="agent")
@@ -294,14 +294,14 @@ class Run:
             raise KeyError(f"No component named {component!r}")
         return self.components[component].call(tool, args, actor=actor)
 
-    def _stage_wait(self, args: dict[str, Any]) -> dict[str, Any]:
+    def _world_wait(self, args: dict[str, Any]) -> dict[str, Any]:
         try:
             minutes = float(args.get("minutes", 0))
         except (TypeError, ValueError):
             raise ToolError("invalid_arguments", "minutes must be a number") from None
         minutes = max(0.0, min(minutes, 1440.0))
         before = len(self.log)
-        self.record("stage", "wait", {"minutes": minutes})
+        self.record("world", "wait", {"minutes": minutes})
         self.advance(minutes * 60)
         notes = []
         for a in self.log[before:]:
@@ -330,7 +330,7 @@ class Run:
             except ToolError:
                 pass  # already in the action log
             except Exception as e:  # a broken behaviour shouldn't kill the run
-                self.record("stage", "scheduled_action_failed", {"label": label}, error=repr(e), actor="system")
+                self.record("world", "scheduled_action_failed", {"label": label}, error=repr(e), actor="system")
             finally:
                 self._at = None
         self.clock.now = target
@@ -370,7 +370,7 @@ class Run:
                 try:
                     h.behaviour.observe(h, event, self)
                 except Exception as e:  # a broken behaviour shouldn't break the agent's tool call
-                    self.record("stage", "behaviour_failed", {"person": h.handle, "event": event.type},
+                    self.record("world", "behaviour_failed", {"person": h.handle, "event": event.type},
                                 error=repr(e), actor="system")
 
     def find_component(self, kind: str) -> Component:

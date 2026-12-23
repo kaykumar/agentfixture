@@ -1,4 +1,4 @@
-"""Find installed components (built-in and community) through the ``agentstage.components`` entry point."""
+"""Find installed components (built-in and community) through the ``agentfixture.components`` entry point."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from importlib.metadata import entry_points
 from typing import Any
 
-GROUP = "agentstage.components"
+GROUP = "agentfixture.components"
 
 
 @dataclass
@@ -43,4 +43,4 @@ def get(name: str) -> Any:
             if info.error:
                 raise ImportError(f"Component {name!r} failed to load: {info.error}")
             return info.loaded
-    raise LookupError(f"No installed component named {name!r}. Run `agentstage components` to list them.")
+    raise LookupError(f"No installed component named {name!r}. Run `agentfixture components` to list them.")

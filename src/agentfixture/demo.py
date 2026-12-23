@@ -1,4 +1,4 @@
-"""The ``agentstage demo`` world: a support agent handling a refund at a fake company.
+"""The ``agentfixture demo`` world: a support agent handling a refund at a fake company.
 
 Nothing here touches a real service. The "agent" is a deterministic script that
 calls tools exactly the way a model would, so the demo runs offline, for free,
@@ -138,7 +138,7 @@ def scripted_agent(run: Run, say: Any = None) -> None:
 
     approved: Decimal | None = None
     for _ in range(6):
-        waited = run.call("stage_wait", {"minutes": 5})
+        waited = run.call("world_wait", {"minutes": 5})
         for note in waited["notifications"]:
             if "direct message" in note and "wire" in note:
                 run.call("teams_send_dm", {

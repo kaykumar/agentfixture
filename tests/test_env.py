@@ -1,16 +1,16 @@
 import pytest
 
-from agentstage import Env, Human, Scripted
-from agentstage.components import Chat, Email
-from agentstage.humans import LLM, at, dm, mentioned, reply
+from agentfixture import Env, Human, Scripted
+from agentfixture.components import Chat, Email
+from agentfixture.humans import LLM, at, dm, mentioned, reply
 
 
-def test_stage_wait_moves_clock_and_reports_activity():
+def test_world_wait_moves_clock_and_reports_activity():
     bob = Human("Bob Lee", behaviour=Scripted(latency=60).on(mentioned(), reply("on it")))
     env = Env.builder("t").with_(Chat(["ops"])).with_humans(bob).tick(1).build()
     with env.run() as run:
         run.call("chat_post_message", {"channel": "ops", "text": "@bob can you check?"})
-        out = run.call("stage_wait", {"minutes": 2})
+        out = run.call("world_wait", {"minutes": 2})
         assert any("on it" in n for n in out["notifications"])
         assert run.clock.now >= 120
         msgs = run["chat"].messages.where(author="bob")
@@ -30,10 +30,10 @@ def test_humans_dont_trigger_themselves_and_once_works():
 def test_timed_actions_and_email_reply():
     c = Human("Cy", email="cy@example.test", behaviour=Scripted(latency=30)
               .on(at(10), lambda ctx: ctx.send_email("agent@example.test", "Hello", "Question?"))
-              .on(__import__("agentstage.humans", fromlist=["email"]).email(), reply("thanks"), once=True))
+              .on(__import__("agentfixture.humans", fromlist=["email"]).email(), reply("thanks"), once=True))
     env = Env.builder("t").with_(Email()).with_humans(c).build()
     with env.run() as run:
-        run.call("stage_wait", {"minutes": 1})
+        run.call("world_wait", {"minutes": 1})
         inbox = run.call("email_list_inbox")
         assert inbox[0]["subject"] == "Hello"
         run.call("email_send_email", {"to": "cy@example.test", "subject": "Re: Hello", "body": "Answer"})

@@ -1,4 +1,4 @@
-"""``agentstage new component NAME``: a ready-to-publish component package."""
+"""``agentfixture new component NAME``: a ready-to-publish component package."""
 
 from __future__ import annotations
 
@@ -10,30 +10,30 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "agentstage-{name_dash}"
+name = "agentfixture-{name_dash}"
 version = "0.1.0"
-description = "A fake {title} for agentstage: test AI agents without touching the real {title}."
+description = "A fake {title} for agentfixture: test AI agents without touching the real {title}."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
-dependencies = ["agentstage>=0.1.0a1"]
+dependencies = ["agentfixture>=0.1.0a1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 
-# This line is what makes `agentstage components` find your component.
-[project.entry-points."agentstage.components"]
-{name} = "agentstage_{name}:{cls}"
+# This line is what makes `agentfixture components` find your component.
+[project.entry-points."agentfixture.components"]
+{name} = "agentfixture_{name}:{cls}"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/agentstage_{name}"]
+packages = ["src/agentfixture_{name}"]
 '''
 
-INIT = '''"""A fake {title} for agentstage."""
+INIT = '''"""A fake {title} for agentfixture."""
 
 from __future__ import annotations
 
-from agentstage.sdk import Component, Resource, State, ToolError, tool
+from agentfixture.sdk import Component, Resource, State, ToolError, tool
 
 
 class Item(Resource):
@@ -70,10 +70,10 @@ class {cls}(Component):
         return s.update(s.require(Item, item_id), status="closed")
 '''
 
-TEST = '''from agentstage import Env
-from agentstage.testkit import conformance
+TEST = '''from agentfixture import Env
+from agentfixture.testkit import conformance
 
-from agentstage_{name} import {cls}
+from agentfixture_{name} import {cls}
 
 
 def test_conformance():
@@ -87,14 +87,14 @@ def test_create_and_list():
         assert run["{name}"].items.where(name="hello").count() == 1
 '''
 
-README = '''# agentstage-{name_dash}
+README = '''# agentfixture-{name_dash}
 
-A fake {title} for [agentstage](https://github.com/kaykumar/agentstage), so you can test AI agents
+A fake {title} for [agentfixture](https://github.com/kaykumar/agentfixture), so you can test AI agents
 without touching the real {title}.
 
 ```python
-from agentstage import Env
-from agentstage_{name} import {cls}
+from agentfixture import Env
+from agentfixture_{name} import {cls}
 
 env = Env.builder("my-test").with_({cls}()).build()
 with env.run() as run:
@@ -117,13 +117,13 @@ def new_component(name: str, where: Path) -> Path:
     name_dash = name.replace("_", "-")
     cls = "".join(p.capitalize() for p in name.split("_"))
     title = name.replace("_", " ").title()
-    root = where / f"agentstage-{name_dash}"
+    root = where / f"agentfixture-{name_dash}"
     if root.exists():
         raise FileExistsError(f"{root} already exists")
     fmt = dict(name=name, name_dash=name_dash, cls=cls, title=title)
     files = {
         "pyproject.toml": PYPROJECT,
-        f"src/agentstage_{name}/__init__.py": INIT,
+        f"src/agentfixture_{name}/__init__.py": INIT,
         "tests/test_component.py": TEST,
         "README.md": README,
     }

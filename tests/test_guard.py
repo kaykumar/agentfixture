@@ -3,9 +3,9 @@ import urllib.request
 
 import pytest
 
-from agentstage import EgressBlocked, Env, ProductionCredentialsError
-from agentstage.components import Chat
-from agentstage.guard import scan_environment
+from agentfixture import EgressBlocked, Env, ProductionCredentialsError
+from agentfixture.components import Chat
+from agentfixture.guard import scan_environment
 
 
 def test_egress_blocked_and_recorded():

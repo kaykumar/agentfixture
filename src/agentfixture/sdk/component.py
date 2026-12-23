@@ -99,7 +99,7 @@ def tool(
     """Mark a component method as a tool. The first parameter after ``self`` receives the State."""
 
     def deco(f: Callable[..., Any]) -> Callable[..., Any]:
-        f.__agentstage_tool__ = {  # type: ignore[attr-defined]
+        f.__agentfixture_tool__ = {  # type: ignore[attr-defined]
             "name": name or f.__name__,
             "mutating": mutating,
             "risk": risk,
@@ -296,7 +296,7 @@ class Component:
         self.rng = random.Random(0)
         for klass in reversed(cls.__mro__):
             for val in vars(klass).values():
-                meta = getattr(val, "__agentstage_tool__", None)
+                meta = getattr(val, "__agentfixture_tool__", None)
                 if meta:
                     self._register(val, meta, is_method=True)
 
@@ -457,7 +457,7 @@ class Component:
         return None
 
     def describe(self) -> list[str]:
-        """A few human-readable lines about the current state (used by ``agentstage demo`` and reports)."""
+        """A few human-readable lines about the current state (used by ``agentfixture demo`` and reports)."""
         return [f"{table}: {len(rows)}" for table, rows in self.dump().items()]
 
     def __repr__(self) -> str:

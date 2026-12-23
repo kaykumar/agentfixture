@@ -11,29 +11,29 @@ Four decisions make that possible:
 3. **One folder per component**, owned by its maintainers, released on its own and tested only when it changes.
 4. **Tooling that does the boring parts:** scaffold, run with Studio, conformance tests and parity tests.
 
-> **Where v0.1 is today:** v0.1 ships as one distribution, `agentstage`, so `pip install agentstage` is all a user needs. The module boundaries are the ones below: `agentstage.spec` is the contract, `agentstage.sdk` is the component SDK, `agentstage.testkit` is the conformance kit, and the runtime lives in `env`, `humans`, `guard` and `report`. Built-in components register through the same `agentstage.components` entry point community packages use. `agentstage new component NAME` already generates an out-of-tree package (§6). The split into separately published packages below happens once the spec settles.
+> **Where v0.1 is today:** v0.1 ships as one distribution, `agentfixture`, so `pip install agentfixture` is all a user needs. The module boundaries are the ones below: `agentfixture.spec` is the contract, `agentfixture.sdk` is the component SDK, `agentfixture.testkit` is the conformance kit, and the runtime lives in `env`, `humans`, `guard` and `report`. Built-in components register through the same `agentfixture.components` entry point community packages use. `agentfixture new component NAME` already generates an out-of-tree package (§6). The split into separately published packages below happens once the spec settles.
 
 ## 1. Repository layout
 
 One monorepo to start, run as a `uv` workspace. Every package is still published separately to PyPI.
 
 ```
-agent-env/
+agentfixture/
 ├── packages/
-│   ├── spec/        agent-env-spec       the contract: protocols, Action/Binding/ViewSpec, manifest + event schemas
-│   ├── sdk/         agent-env-sdk        Resource, State, @tool, flavours, MCP server generation, SQLite store
-│   ├── core/        agent-env            builder, runtime, clock, guard/proxy, humans, checks, profiles, CLI
-│   ├── testkit/     agent-env-testkit    conformance, parity, fidelity, pytest plugin for component authors
-│   └── studio/      @agent-env/studio    TypeScript web UI + built-in renderers (chat, inbox, ledger, …)
+│   ├── spec/        agentfixture-spec       the contract: protocols, Action/Binding/ViewSpec, manifest + event schemas
+│   ├── sdk/         agentfixture-sdk        Resource, State, @tool, flavours, MCP server generation, SQLite store
+│   ├── core/        agentfixture            builder, runtime, clock, guard/proxy, humans, checks, profiles, CLI
+│   ├── testkit/     agentfixture-testkit    conformance, parity, fidelity, pytest plugin for component authors
+│   └── studio/      @agentfixture/studio    TypeScript web UI + built-in renderers (chat, inbox, ledger, …)
 ├── components/                           one folder = one published package (see §3)
 │   ├── postgres/  teams/  email/  payments/  bank/
 │   ├── brokerage/                        engine + flavours/robinhood, flavours/alpaca
 │   ├── crm/                              engine + flavours/salesforce, flavours/hubspot
 │   └── aws/  gcp/  azure/                wrappers over Moto / official emulators
 ├── templates/
-│   ├── component-sdk/                    `agent-env new component --kind sdk`
-│   ├── component-wrapper/                `agent-env new component --kind wrapper`
-│   └── flavour/                          `agent-env new flavour`
+│   ├── component-sdk/                    `agentfixture new component --kind sdk`
+│   ├── component-wrapper/                `agentfixture new component --kind wrapper`
+│   └── flavour/                          `agentfixture new flavour`
 ├── registry/
 │   ├── index.yaml                        out-of-tree components (separate repos), one line each
 │   └── site/                             generated catalog: levels, coverage, parity, maintainers
@@ -49,14 +49,14 @@ agent-env/
 ## 2. The dependency rule
 
 ```
-          components/*  ──depends on──▶  agent-env-sdk  ──▶  agent-env-spec
+          components/*  ──depends on──▶  agentfixture-sdk  ──▶  agentfixture-spec
                                                                  ▲
-          agent-env (core) ─────────────────────────────────────┘
+          agentfixture (core) ─────────────────────────────────────┘
           (loads components at runtime via entry points; never imports them)
 ```
 
-- **Components import only `agent_env_spec` and `agent_env_sdk`**, never `agent_env` core internals. So the core can be refactored without breaking 100 adapters.
-- **Core never imports a component.** It discovers them through the `agent_env.components` entry point.
+- **Components import only `agentfixture_spec` and `agentfixture_sdk`**, never `agentfixture` core internals. So the core can be refactored without breaking 100 adapters.
+- **Core never imports a component.** It discovers them through the `agentfixture.components` entry point.
 - **`spec` follows strict semver** and has no third-party dependencies. Deprecations last two minor versions.
 - These rules are enforced in CI with `import-linter`, so they can't drift.
 
@@ -94,15 +94,15 @@ errors:
   insufficient_buying_power: { code: 400, body: { detail: "Not enough buying power." } }
 ```
 
-`agent-env new flavour brokerage robinhood --from-mcp <server>` generates all of this and fills in the tool snapshot. The contributor then edits the mapping.
+`agentfixture new flavour brokerage robinhood --from-mcp <server>` generates all of this and fills in the tool snapshot. The contributor then edits the mapping.
 
 ### 3.2 SDK component
 
 ```
 components/brokerage/
-├── pyproject.toml              # name = "agent-env-brokerage" + entry point
+├── pyproject.toml              # name = "agentfixture-brokerage" + entry point
 ├── component.yaml              # manifest (see §4)
-├── src/agent_env_brokerage/
+├── src/agentfixture_brokerage/
 │   ├── __init__.py             # brokerage = Component("brokerage", resources=[...], sims=[...], view="ledger")
 │   ├── resources.py            # Account, Position, Order
 │   ├── tools.py                # @brokerage.tool functions: the domain logic
@@ -119,8 +119,8 @@ components/brokerage/
 
 ```python
 # tests/test_conformance.py (generated, rarely edited)
-from agent_env_testkit import conformance
-from agent_env_brokerage import brokerage
+from agentfixture_testkit import conformance
+from agentfixture_brokerage import brokerage
 
 conformance(brokerage, flavours="all")   # lifecycle, snapshot/restore, action log, isolation, no egress, parity
 ```
@@ -130,7 +130,7 @@ conformance(brokerage, flavours="all")   # lifecycle, snapshot/restore, action l
 Wrapped emulators don't produce our action log themselves. **The core's recording proxy does it for them.** Every request the agent sends to the emulator already passes through the proxy, so the wrapper only has to say how to name each request:
 
 ```python
-from agent_env_sdk import Wrapper, Container, Op
+from agentfixture_sdk import Wrapper, Container, Op
 
 aws = Wrapper(
     "aws",
@@ -176,14 +176,14 @@ maintainers: ["<github-handle>"]
 ## 5. The contributor loop
 
 ```bash
-agent-env new component brokerage --kind sdk          # or: new flavour crm salesforce --from-mcp <server>
+agentfixture new component brokerage --kind sdk          # or: new flavour crm salesforce --from-mcp <server>
 cd components/brokerage
-agent-env dev                                         # runs this component alone + Studio + an MCP inspector, hot reload
-agent-env test                                        # conformance + parity + your tests
-agent-env record --against sandbox --scrub-secrets    # optional: capture real responses for fidelity tests
+agentfixture dev                                         # runs this component alone + Studio + an MCP inspector, hot reload
+agentfixture test                                        # conformance + parity + your tests
+agentfixture record --against sandbox --scrub-secrets    # optional: capture real responses for fidelity tests
 ```
 
-`agent-env dev` matters most for contributors. They see their fake in Studio, call tools by hand, post as a `Live()` human and watch the action log, all without writing an agent.
+`agentfixture dev` matters most for contributors. They see their fake in Studio, call tools by hand, post as a `Live()` human and watch the action log, all without writing an agent.
 
 ## 6. CI, ownership and releases
 
@@ -200,7 +200,7 @@ agent-env record --against sandbox --scrub-secrets    # optional: capture real r
 
 ## 7. What a new contributor reads
 
-1. `CONTRIBUTING.md`: the 10-minute path, from `agent-env new` to an open PR.
+1. `CONTRIBUTING.md`: the 10-minute path, from `agentfixture new` to an open PR.
 2. `docs/components/anatomy.md`: this structure, plus a walk-through of one real component.
 3. `docs/components/checklist.md`: what reviewers check, so nothing is a surprise.
 4. `good first component` issues: requested vendors with an existing engine, where only a flavour is needed.

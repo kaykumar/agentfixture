@@ -1,6 +1,6 @@
 """The component contract.
 
-Everything a component author needs to know about agentstage lives here. It is
+Everything a component author needs to know about agentfixture lives here. It is
 kept small and stable on purpose: the core can change freely as long as this
 module doesn't.
 """
@@ -72,7 +72,7 @@ class ViewSpec:
 
 @runtime_checkable
 class ComponentProtocol(Protocol):
-    """The low-level contract. Most authors subclass ``agentstage.sdk.Component`` instead."""
+    """The low-level contract. Most authors subclass ``agentfixture.sdk.Component`` instead."""
 
     name: str
 

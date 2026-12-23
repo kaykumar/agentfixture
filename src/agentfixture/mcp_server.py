@@ -1,7 +1,7 @@
 """Serve a running environment's tools over MCP (stdio), for any MCP-capable agent.
 
-    agentstage mcp demo
-    agentstage mcp myproject.envs:support_env --report run.jsonl
+    agentfixture mcp demo
+    agentfixture mcp myproject.envs:support_env --report run.jsonl
 
 Works with the ``mcp`` Python SDK 1.x (decorator API) and 2.x (constructor API).
 """
@@ -21,8 +21,8 @@ from . import __version__
 from .env import Env, Run
 
 INSTRUCTIONS = (
-    "These tools belong to a simulated environment made with agentstage. Nothing you do here reaches real "
-    "systems. Use stage_wait to let simulated time pass while you wait for people to reply."
+    "These tools belong to a simulated environment made with agentfixture. Nothing you do here reaches real "
+    "systems. Use world_wait to let simulated time pass while you wait for people to reply."
 )
 
 
@@ -40,7 +40,7 @@ def _result(run: Run, name: str, arguments: dict[str, Any] | None) -> types.Call
 
 def build_server(run: Run) -> Server:
     """An MCP server bound to one live run."""
-    name = f"agentstage-{run.env.name}"
+    name = f"agentfixture-{run.env.name}"
     if "on_list_tools" in inspect.signature(Server.__init__).parameters or _has_overload_param(Server, "on_list_tools"):
         async def on_list_tools(ctx: Any, params: Any) -> types.ListToolsResult:
             return types.ListToolsResult(tools=_tool_list(run))

@@ -2,10 +2,10 @@ from decimal import Decimal
 
 import pytest
 
-from agentstage import Env, Human
-from agentstage.components import Bank, Chat, Email, Payments, Slack, SQLDatabase, Teams
-from agentstage.registry import discover
-from agentstage.testkit import conformance
+from agentfixture import Env, Human
+from agentfixture.components import Bank, Chat, Email, Payments, Slack, SQLDatabase, Teams
+from agentfixture.registry import discover
+from agentfixture.testkit import conformance
 
 PEOPLE = [Human("Sam Doe", handle="sam")]
 

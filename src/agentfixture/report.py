@@ -93,7 +93,7 @@ class Report:
     def __str__(self) -> str:
         c = self.counts()
         total = len(self.checks)
-        head = f"agentstage · {self.env} · seed {self.seed} · {fmt_t(self.elapsed)} simulated"
+        head = f"agentfixture · {self.env} · seed {self.seed} · {fmt_t(self.elapsed)} simulated"
         out = [head, "=" * len(head), ""]
         if total:
             out.append(f"Checks: {c['pass']}/{total} passed" + (f", {c['fail']} failed" if c["fail"] else "")

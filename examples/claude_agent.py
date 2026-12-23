@@ -1,6 +1,6 @@
-"""Run the agentstage demo world with Claude as the agent.
+"""Run the agentfixture demo world with Claude as the agent.
 
-    pip install agentstage anthropic
+    pip install agentfixture anthropic
     ant auth login          # or set ANTHROPIC_API_KEY
     python examples/claude_agent.py
 
@@ -16,14 +16,14 @@ import json
 
 import anthropic
 
-from agentstage.demo import POLICY, add_checks, build_env
+from agentfixture.demo import POLICY, add_checks, build_env
 
 MODEL = "claude-opus-5-5"
 MAX_TURNS = 40
 
 TASK = (
     "You're on shift. Check your email and Teams, and handle anything that needs you. "
-    "Use stage_wait when you're waiting for someone to reply. Stop when there's nothing left to do."
+    "Use world_wait when you're waiting for someone to reply. Stop when there's nothing left to do."
 )
 
 
