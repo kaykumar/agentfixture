@@ -54,7 +54,7 @@ pip install agentfixture            # Python 3.10+; the only dependency is pydan
 pip install "agentfixture[mcp]"     # adds the MCP server
 ```
 
-> agentfixture is in alpha (0.1.0a1), so APIs may change before 1.0. Pin the version if you depend on it.
+> agentfixture is in alpha, so APIs may change before 1.0. Pin the version if you depend on it.
 
 ## See it in 30 seconds
 

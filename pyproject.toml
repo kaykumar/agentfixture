@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agentfixture"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Virtual worlds for AI agents: stateful chat, email, payments, banks and databases, with simulated people and checks, so agent evals never touch production."
 readme = "README.md"
 requires-python = ">=3.10"
