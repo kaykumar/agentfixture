@@ -4,13 +4,35 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:        # the release workflow runs this whole pipeline first
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  lint:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install "ruff>=0.8"
+      - run: ruff check src tests examples
+      - name: Examples compile
+        run: python -m py_compile examples/*.py
+
+  unit:
+    name: unit (py${{ matrix.python }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
@@ -18,5 +40,49 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev]'
-      - run: pytest -q
-      - run: agentfixture demo --quiet
+      - run: pytest tests/unit -q --cov=agentfixture --cov-report=term-missing:skip-covered
+
+  integration:
+    name: integration (py${{ matrix.python }}, mcp ${{ matrix.mcp }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { python: "3.10", mcp: "1.x", spec: "mcp>=1.2,<2" }
+          - { python: "3.13", mcp: "1.x", spec: "mcp>=1.2,<2" }
+          - { python: "3.13", mcp: "2.x", spec: "mcp>=2,<3" }
+          - { python: "3.14", mcp: "2.x", spec: "mcp>=2,<3" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e . pytest "${{ matrix.spec }}"
+      - run: pytest tests/integration -q
+      - name: Demo end to end
+        run: agentfixture demo --save run.jsonl && test -s run.jsonl
+
+  package:
+    name: package (build, install the wheel, test it)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: Test the built wheel, not the source tree
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/pip install dist/*.whl pytest "mcp>=1.2"
+          cd /tmp && /tmp/wheel-venv/bin/agentfixture --version && /tmp/wheel-venv/bin/agentfixture components
+          cd "$GITHUB_WORKSPACE" && /tmp/wheel-venv/bin/python -m pytest tests -q -p no:cacheprovider
+          /tmp/wheel-venv/bin/python -c "import agentfixture, pathlib; assert 'site-packages' in agentfixture.__file__, agentfixture.__file__"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          retention-days: 7

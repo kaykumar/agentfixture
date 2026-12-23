@@ -1,34 +1,46 @@
 name: Release
 
-# Publish to PyPI when a GitHub release is published.
+# Publishing a GitHub release tagged v<version> runs the full CI pipeline, builds the
+# package, publishes it to PyPI and then checks it installs from PyPI.
 # Uses PyPI Trusted Publishing (no stored secret) unless a PYPI_API_TOKEN secret is set.
 
 on:
   release:
     types: [published]
 
+permissions:
+  contents: read
+
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: ci
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Check the tag matches the package version
+        id: version
         run: |
           version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          code_version=$(python -c "import re; print(re.search(r'__version__ = \"(.+?)\"', open('src/agentfixture/__init__.py').read()).group(1))")
           tag="${GITHUB_REF_NAME#v}"
-          if [ "$version" != "$tag" ]; then
-            echo "::error::Release tag $GITHUB_REF_NAME doesn't match pyproject version $version"; exit 1
+          if [ "$version" != "$tag" ] || [ "$code_version" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME, pyproject ($version) and __version__ ($code_version) must match"; exit 1
           fi
-      - run: pip install build twine pytest
-      - run: pip install -e . && pytest -q
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: pip install build twine
       - run: python -m build
-      - run: twine check dist/*
+      - run: twine check --strict dist/*
       - uses: actions/upload-artifact@v4
         with:
-          name: dist
+          name: release-dist
           path: dist/
 
   publish:
@@ -36,15 +48,33 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: pypi
-      url: https://pypi.org/project/agentfixture/
+      url: https://pypi.org/project/agentfixture/${{ needs.build.outputs.version }}/
     permissions:
       id-token: write   # for Trusted Publishing
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: dist
+          name: release-dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           password: ${{ secrets.PYPI_API_TOKEN }}   # empty -> Trusted Publishing
           skip-existing: true   # re-running a release doesn't fail on files already on PyPI
+
+  verify:
+    name: verify install from PyPI
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the published version and run the demo
+        run: |
+          v="${{ needs.build.outputs.version }}"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            pip install --no-cache-dir "agentfixture==$v" && break
+            echo "not on the index yet, retrying in 30s"; sleep 30
+          done
+          python -c "import agentfixture; assert agentfixture.__version__ == '$v'"
+          agentfixture demo --quiet
