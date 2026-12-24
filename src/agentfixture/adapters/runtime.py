@@ -10,6 +10,7 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import uuid
 from typing import Callable, Mapping, Sequence
@@ -91,16 +92,21 @@ class Process(Service):
         self.cwd = cwd
         self.ports: dict[str, int] = {}
         self._proc: subprocess.Popen[bytes] | None = None
+        self._log: "tempfile._TemporaryFileWrapper[bytes] | None" = None
 
     def start(self) -> "Process":
         if self._proc is not None:
             return self
         self.ports = {n: free_port() for n in self.port_names}
         argv = [a.format(**self.ports) for a in self.argv]
+        # stderr goes to a temporary file, not a pipe: a chatty emulator would block once a pipe's buffer filled
+        self._log = tempfile.TemporaryFile()
         try:
             self._proc = subprocess.Popen(argv, env={**os.environ, **self.env}, cwd=self.cwd,
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                                          stdout=subprocess.DEVNULL, stderr=self._log)
         except OSError as e:
+            self._log.close()
+            self._log = None
             raise ServiceError(f"Couldn't start {argv[0]!r}: {e}") from e
         if self.wait:
             try:
@@ -112,9 +118,11 @@ class Process(Service):
         return self
 
     def _stderr(self) -> str:
-        if self._proc is None or self._proc.poll() is None or self._proc.stderr is None:
+        """The last part of what the process wrote to stderr."""
+        if self._log is None:
             return ""
-        return self._proc.stderr.read().decode(errors="replace").strip()[-500:]
+        self._log.seek(0)
+        return self._log.read().decode(errors="replace").strip()[-500:]
 
     @property
     def running(self) -> bool:
@@ -130,9 +138,10 @@ class Process(Service):
             except subprocess.TimeoutExpired:
                 self._proc.kill()
                 self._proc.wait()
-        if self._proc.stderr is not None:
-            self._proc.stderr.close()
         self._proc = None
+        if self._log is not None:
+            self._log.close()
+            self._log = None
 
 
 class Container(Service):

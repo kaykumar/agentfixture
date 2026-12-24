@@ -109,3 +109,14 @@ def test_docker_available_uses_the_cli(fake_docker, monkeypatch):
     assert docker_available() is True
     monkeypatch.setenv("PATH", "/nonexistent")
     assert docker_available() is False
+
+
+def test_chatty_process_does_not_block_on_stderr():
+    """An emulator that logs a lot to stderr must keep running (a pipe would fill and block it)."""
+    code = ("import socket, sys\n"
+            "sys.stderr.write('x' * 200000); sys.stderr.flush()\n"
+            "s = socket.socket(); s.bind(('127.0.0.1', int(sys.argv[1]))); s.listen(); s.accept()\n")
+    p = Process([sys.executable, "-c", code, "{port}"], timeout=10)
+    with p:
+        assert p.running
+        assert p._stderr().endswith("x")
