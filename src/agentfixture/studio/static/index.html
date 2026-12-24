@@ -1,0 +1,1029 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'">
+<title>Env Studio</title>
+<style>
+:root{color-scheme:light dark;
+--bg:#ffffff;--ink:#0b0d14;--mut:#566079;--zone:#eef2ff;--zone2:#f7f9ff;--line:#d6dcf0;
+--acc:#1240e0;--accbg:#dfe6ff;--fail:#c42a12;--failbg:#ffe6e0;--ok:#11734b;--okbg:#ddf5e9;--warn:#8a5a00;--warnbg:#fff1d6;
+--strip:#1240e0;--onacc:#ffffff}
+@media (prefers-color-scheme:dark){:root{
+--bg:#0a0d18;--ink:#e8ebf7;--mut:#9aa3bd;--zone:#11172e;--zone2:#0e1326;--line:#222a48;
+--acc:#7f9cff;--accbg:#1a2350;--fail:#ff6d55;--failbg:#3a1712;--ok:#5fd39a;--okbg:#0f2c20;--warn:#f0b85a;--warnbg:#33240a;--onacc:#0a0d18}}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
+h1,h2,h3{font-weight:600;margin:0;line-height:1.15}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{overflow-x:auto;margin:0}
+
+/* title strip */
+.strip{background:var(--strip);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px;padding:10px max(16px,2vw)}
+.strip h1{font-size:22px;letter-spacing:-.01em}
+.meta{font-size:13px;opacity:.88}
+.ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+.ctl button,.ctl select,.ctl .open{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid rgba(255,255,255,.45);background:transparent;color:#fff;display:inline-flex;align-items:center;font-size:14px;cursor:pointer}
+.ctl select option{color:#0b0d14}
+.ctl button[aria-pressed=true]{background:#fff;color:var(--strip)}
+.ctl input[type=file]{display:none}
+.clock{font:600 22px/1 system-ui,sans-serif;min-width:5.5ch;text-align:right;font-variant-numeric:tabular-nums}
+.clock small{display:block;font-size:12px;font-weight:400;opacity:.8;margin-top:3px}
+.state{font-size:13px;padding:4px 10px;border-radius:99px;background:rgba(255,255,255,.18)}
+.state.live::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#7dffb0;margin-right:6px;vertical-align:1px;animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.3}}
+
+/* layout */
+[hidden]{display:none!important}
+main{flex:1;display:grid;grid-template-columns:250px minmax(0,1fr) 360px;min-height:0}
+main>section{overflow:auto;min-height:0}
+.world{background:var(--zone);border-right:1px solid var(--line);padding:14px}
+.side{border-left:1px solid var(--line);display:flex;flex-direction:column}
+h2{font-size:14px;margin:16px 0 8px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+h2:first-child{margin-top:0}
+.sub{color:var(--mut);font-size:13px}
+
+/* world */
+.card{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;min-height:44px}
+.card .tx{flex:1}
+.card b{display:block;font-weight:600;font-size:14px}
+.cnt{font-weight:600;font-size:15px;color:var(--mut);font-variant-numeric:tabular-nums}
+.card.hot{border-color:var(--acc);box-shadow:0 0 0 2px var(--accbg)}
+.card.hot .cnt{color:var(--acc)}
+.card.bad{border-color:var(--fail);box-shadow:0 0 0 2px var(--failbg)}
+.card.on{background:var(--accbg)}
+.ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:var(--accbg);color:var(--acc);flex:none}
+.ic svg{width:18px;height:18px}
+.ic.g{color:var(--fail);background:var(--failbg)}
+.av{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:600;font-size:12px;flex:none}
+.st{font-size:12.5px;color:var(--mut);display:block}
+.mode{display:inline-block;font-size:11px;font-weight:600;padding:0 7px;border-radius:99px;border:1px solid var(--line);color:var(--mut);background:var(--zone);vertical-align:1px;text-transform:uppercase;letter-spacing:.03em}
+.mode.sim{color:var(--acc);border-color:transparent;background:var(--accbg)}
+.mode.emulator{color:var(--ok);border-color:transparent;background:var(--okbg)}
+.mode.sandbox{color:var(--warn);border-color:transparent;background:var(--warnbg)}
+.mode.real{color:#fff;background:var(--fail);border-color:transparent}
+
+/* tabs */
+.view{display:flex;flex-direction:column}
+.tabs{display:flex;gap:2px;padding:8px 12px 0;border-bottom:1px solid var(--line);overflow-x:auto;flex:none;align-items:end}
+.tabs button{border:0;background:none;padding:10px 14px;min-height:44px;border-bottom:3px solid transparent;color:var(--mut);font-weight:500;white-space:nowrap}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--acc)}
+.tabs .pip{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--acc);margin-left:6px;vertical-align:2px}
+.tabs .fol{margin-left:auto;border:1px solid var(--line);border-radius:8px;padding:0 12px;margin-bottom:6px;min-height:36px;font-size:13px}
+.tabs .fol[aria-pressed=true]{background:var(--accbg);color:var(--acc);border-color:var(--acc)}
+.pane{flex:1;min-height:0;overflow:auto}
+
+/* chat */
+.teams{display:grid;grid-template-columns:220px minmax(0,1fr);height:100%}
+.chs{background:var(--zone2);border-right:1px solid var(--line);padding:10px 8px;overflow:auto}
+.tg{font-size:12.5px;font-weight:600;color:var(--mut);padding:10px 8px 4px}
+.chn{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;text-align:left;padding:7px 10px;border-radius:7px;min-height:38px}
+.chn .h{color:var(--mut);width:1em;flex:none}
+.chn .lb{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chn.on{background:var(--accbg);color:var(--acc);font-weight:600}
+.chn.fresh{font-weight:600}
+.chn.fresh .badge{background:var(--acc);color:var(--onacc)}
+.badge{margin-left:auto;background:var(--line);color:var(--ink);border-radius:99px;font-size:12px;padding:0 7px;line-height:20px;flex:none}
+.chat{display:flex;flex-direction:column;min-height:0;height:100%}
+.chead{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.chead h3{font-size:18px}
+.chead.hl{background:var(--accbg)}
+.mem{display:flex;margin-left:auto;padding-left:6px}
+.mem .av{width:26px;height:26px;font-size:11px;border:2px solid var(--bg);margin-left:-6px}
+.msgs{flex:1;overflow:auto;padding:8px 16px}
+.msg{display:flex;gap:10px;padding:10px 8px;border-radius:10px}
+.msg p{margin:2px 0 0;font-size:15.5px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.msg time,.kind{font-size:12.5px;color:var(--mut)}
+.msg.new{background:var(--zone)}
+.msg.hl,.row.hl,.ev.hl{box-shadow:inset 0 0 0 2px var(--acc);background:var(--accbg)}
+.msg .who{font-weight:600}
+.msg.found{opacity:.85}
+.men{color:var(--acc);font-weight:600}
+.empty{color:var(--mut);padding:24px 8px}
+
+/* lists (email, ledger, table) */
+.list{padding:14px 16px;display:grid;gap:10px;align-content:start}
+.row{border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--bg)}
+.row.new{background:var(--zone)}
+.row h3{font-size:16px;margin-bottom:2px}
+.row p{margin:6px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.sec{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:8px 0 0}
+.dir{font-size:12px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--accbg);color:var(--acc);white-space:nowrap}
+.dir.out{background:var(--zone);color:var(--mut);border:1px solid var(--line)}
+.dir.w{background:var(--warnbg);color:var(--warn)}
+.dir.bad{background:var(--failbg);color:var(--fail)}
+.kv{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 16px;align-items:baseline}
+.amt{font-weight:600;font-size:20px;font-variant-numeric:tabular-nums}
+.amt.big{font-size:30px}
+.amt.neg{color:var(--fail)}
+code{font-size:13px;overflow-wrap:anywhere}
+.sql{background:var(--zone);border-radius:8px;padding:8px 10px;margin-top:6px;display:block;white-space:pre-wrap}
+.note{border-left:3px solid var(--fail);padding:8px 12px;background:var(--failbg);border-radius:0 8px 8px 0}
+.note.hl{box-shadow:0 0 0 2px var(--acc)}
+.tbl{overflow-x:auto;margin-top:8px}
+.tbl table{border-collapse:collapse;font-size:13px;width:100%}
+.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;font-variant-numeric:tabular-nums}
+.tbl th{color:var(--mut);font-weight:600;background:var(--zone2)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.chip{font-size:12.5px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);background:var(--zone2)}
+dl.kvl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;margin:8px 0 0;font-size:13.5px}
+dl.kvl dt{color:var(--mut)}
+dl.kvl dd{margin:0;overflow-wrap:anywhere}
+
+/* side */
+.checks{padding:14px;border-bottom:1px solid var(--line)}
+.score{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+.score .amt{font-size:28px}
+.ck{display:flex;gap:10px;align-items:flex-start;padding:7px 0;font-size:14px;border-top:1px solid var(--line)}
+.score+.ck{border-top:0}
+.ck i{font-style:normal;flex:none;width:58px;text-align:center;font-size:12px;font-weight:600;border-radius:99px;padding:1px 0;border:1px solid var(--line);color:var(--mut)}
+.ck i.pass{background:var(--okbg);color:var(--ok);border-color:transparent}
+.ck i.fail,.ck i.error{background:var(--fail);color:var(--onacc);border-color:transparent}
+.ck .sub{display:block}
+.fnd{display:flex;gap:9px;width:100%;text-align:left;border:0;background:var(--failbg);padding:8px 10px;border-radius:8px;margin-top:6px;font-size:14px;align-items:flex-start}
+.fnd b{color:var(--fail)}
+.tl{padding:14px;flex:1}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:var(--mut);margin-bottom:6px}
+.legend span::before{content:"";display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0;background:var(--c)}
+.filt{display:flex;gap:8px;align-items:center;font-size:13px;background:var(--accbg);color:var(--acc);border-radius:8px;padding:4px 4px 4px 10px;margin-bottom:6px}
+.filt button{margin-left:auto;border:1px solid var(--acc);background:none;border-radius:6px;padding:2px 10px;color:var(--acc)}
+.ev{display:flex;gap:9px;width:100%;text-align:left;border:0;border-left:3px solid var(--c,var(--line));background:none;padding:7px 6px 7px 8px;border-radius:0 8px 8px 0;align-items:flex-start;margin-bottom:2px}
+.ev:hover{background:var(--zone)}
+.ev .av{width:26px;height:26px;font-size:10.5px;margin-top:2px}
+.ev .tx{flex:1;font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+.ev time{font-size:12.5px;color:var(--mut);font-variant-numeric:tabular-nums}
+.ev .c{font-size:12px;color:var(--mut)}
+.ev.guard .tx,.ev.err .tx{color:var(--fail)}
+.ev.newest{background:var(--zone)}
+.more{font-size:13px;color:var(--mut);padding:8px}
+
+/* scrubber */
+footer{border-top:1px solid var(--line);padding:6px max(16px,2vw) 10px;background:var(--zone2)}
+.track{position:relative;height:12px;margin:0 9px}
+.mk{position:absolute;top:2px;width:3px;height:9px;border-radius:2px;transform:translateX(-1px)}
+#scrub{width:100%;accent-color:var(--acc);height:28px;margin:0}
+.ends{display:flex;justify-content:space-between;gap:12px;font-size:12.5px;color:var(--mut)}
+
+.welcome{max-width:560px;margin:10vh auto;padding:24px;text-align:center}
+.welcome h2{font-size:22px;text-transform:none;letter-spacing:0;color:var(--ink)}
+.welcome .open{display:inline-block;margin-top:16px;padding:10px 18px;border-radius:8px;background:var(--acc);color:var(--onacc);font-weight:600;cursor:pointer}
+.welcome input{display:none}
+
+@media(max-width:1100px){
+ main{grid-template-columns:230px minmax(0,1fr)}
+ .side{grid-column:1/-1;border-left:0;border-top:1px solid var(--line);flex-direction:row;flex-wrap:wrap}
+ .side>*{flex:1 1 320px}
+ .checks{border-bottom:0;border-right:1px solid var(--line)}
+ html,body{height:auto}
+ main>section{overflow:visible}
+ .view{min-height:640px}
+}
+@media(max-width:720px){
+ main{display:block}
+ .world{border-right:0;border-bottom:1px solid var(--line)}
+ .teams{display:flex;flex-direction:column;height:auto}
+ .chs{display:flex;overflow-x:auto;gap:4px;border-right:0;border-bottom:1px solid var(--line);padding:6px}
+ .tg{display:none}
+ .chn{width:auto;flex:none;white-space:nowrap}
+ .msgs{max-height:60vh}
+ .view{min-height:0}
+ .ctl{margin-left:0}
+ .checks{border-right:0;border-bottom:1px solid var(--line)}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <div>
+    <h1>Env Studio</h1>
+    <div class="meta" id="meta">No run loaded</div>
+  </div>
+  <div class="ctl">
+    <button id="play" type="button" aria-pressed="false">Play</button>
+    <select id="speed" aria-label="Playback speed">
+      <option value="1">Speed 1×</option><option value="2">Speed 2×</option><option value="4">Speed 4×</option><option value="10">Speed 10×</option>
+    </select>
+    <label class="open" title="Open a run saved with run.save()">Open run<input type="file" id="file" accept=".jsonl,.json,.ndjson"></label>
+    <span class="state" id="state">Replay</span>
+    <span class="clock" id="clock" aria-label="Simulated time">0:00</span>
+  </div>
+</header>
+
+<div class="welcome" id="welcome" hidden>
+  <h2>Open a saved run</h2>
+  <p class="sub">Save a run with <code>run.save("run.jsonl")</code> or <code>agentfixture demo --save run.jsonl</code>, then open it here or run <code>agentfixture studio run.jsonl</code>. Nothing leaves your computer.</p>
+  <label class="open">Choose a run file<input type="file" id="file2" accept=".jsonl,.json,.ndjson"></label>
+  <p class="sub" id="err" role="alert"></p>
+</div>
+
+<main id="main">
+  <section class="world" aria-label="World">
+    <h2>Agent under test</h2>
+    <div id="agent"></div>
+    <h2>Components</h2>
+    <div id="comps"></div>
+    <h2>People</h2>
+    <div id="humans"></div>
+    <p class="sub" id="humans-hint">Select someone to see only their actions in the timeline.</p>
+  </section>
+
+  <section class="view" aria-label="Component views">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="pane" id="pane"></div>
+  </section>
+
+  <section class="side" aria-label="Checks and timeline">
+    <div class="checks">
+      <h2>Checks</h2>
+      <div id="checks"></div>
+      <div id="findings"></div>
+    </div>
+    <div class="tl">
+      <h2>Timeline</h2>
+      <div class="legend" id="legend"></div>
+      <div id="tl"></div>
+    </div>
+  </section>
+</main>
+
+<footer id="foot">
+  <div class="track" id="marks" aria-hidden="true"></div>
+  <input type="range" id="scrub" min="0" max="0" step="1" value="0" aria-label="Replay the run up to an action">
+  <div class="ends"><span id="endl0">start</span><span id="endmid">Drag to see the world as it was after any action</span><span id="endl">end</span></div>
+</footer>
+
+<script id="run-data" type="application/json">null</script>
+<script>
+(function () {
+'use strict';
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const fmt = t => {
+  t = Math.max(0, Math.round(Number(t) || 0));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return h ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+};
+const arr = v => (Array.isArray(v) ? v : []);
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const short = (s, n) => { s = String(s === undefined || s === null ? '' : s); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const handleOf = actor => { const s = String(actor || ''); const i = s.indexOf(':'); return i >= 0 ? s.slice(i + 1) : s; };
+const actorClass = actor => (actor === 'agent' ? 'agent' : actor === 'guard' ? 'guard' : actor === 'system' ? 'system' : 'human');
+const strip = (s, ch) => String(s === undefined || s === null ? '' : s).replace(new RegExp('^\\' + ch), '');
+const idNum = id => { const m = /(\d+)$/.exec(String(id)); return m ? Number(m[1]) : NaN; };
+const money = (v, cur) => {
+  if (v === undefined || v === null || v === '') return '?';
+  const n = num(v), c = String(cur || 'usd').toLowerCase();
+  const txt = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const sign = n < 0 ? '−' : '';
+  return c === 'usd' ? `${sign}$${txt}` : `${sign}${txt} ${c.toUpperCase()}`;
+};
+const jshort = (v, n) => short(typeof v === 'string' ? v : JSON.stringify(v), n || 80);
+const argline = args => {
+  const ks = Object.keys(args || {});
+  return ks.length ? ' (' + ks.slice(0, 4).map(k => `${k} ${jshort(args[k], 40)}`).join(', ') + (ks.length > 4 ? ', …' : '') + ')' : '';
+};
+
+// ---------------------------------------------------------------------------
+// Reading run files (same rules as agentfixture.studio.load_run)
+// ---------------------------------------------------------------------------
+function parseJsonl(text, source) {
+  let header = null;
+  const actions = [], checks = [], findings = [];
+  String(text).split(/\r?\n/).forEach((line, i) => {
+    line = line.trim();
+    if (!line) return;
+    let row;
+    try { row = JSON.parse(line); } catch (e) { throw new Error(`Line ${i + 1} is not valid JSON.`); }
+    if (!isObj(row)) throw new Error(`Line ${i + 1} is not a JSON object.`);
+    const type = row.type; delete row.type;
+    if (type === 'run' && !header) header = row;
+    else if (type === 'action') actions.push(row);
+    else if (type === 'check') checks.push(row);
+    else if (type === 'finding') findings.push(row);
+  });
+  if (!header) throw new Error('This is not a saved agentfixture run (no header line). Save one with run.save(path).');
+  return {header, actions, checks, findings, live: false, done: true, source: source || 'file', cursor: 0};
+}
+
+// ---------------------------------------------------------------------------
+// Rebuilding component state from the action log. Pure functions: no DOM.
+// ---------------------------------------------------------------------------
+const R = {};
+
+// chat: channels (Teams "Team/channel" ids group by team) and direct messages
+const convKeyOf = m => (m.channel ? 'c:' + m.channel : 'd:' + [m.author, m.to].map(String).sort().join('|'));
+function chatConv(s, key, info) {
+  let c = s.convs[key];
+  if (!c) {
+    c = s.convs[key] = {key, dm: key.startsWith('d:'), id: key.slice(2), members: [], topic: '', msgs: [], seqs: []};
+    s.order.push(key);
+  }
+  if (isObj(info)) {
+    if (Array.isArray(info.members) && info.members.length) c.members = info.members.slice();
+    if (info.topic) c.topic = info.topic;
+  }
+  return c;
+}
+function chatMsg(s, m, a, found) {
+  if (!isObj(m) || m.text === undefined || (!m.channel && !m.to)) return null;
+  const id = m.id !== undefined ? String(m.id) : 'seq' + a.seq;
+  if (s.msgs[id]) { s.msgs[id].seqs.push(a.seq); return s.msgs[id]; }
+  const c = chatConv(s, convKeyOf(m));
+  const msg = {id, author: m.author, name: m.author_name, text: String(m.text), sent_at: m.sent_at, channel: m.channel, to: m.to,
+               seq: found ? null : a.seq, t: found ? null : a.t, found: !!found, order: a.seq, seqs: [a.seq]};
+  s.msgs[id] = msg;
+  c.msgs.push(msg);
+  c.msgs.sort((x, y) => { const p = idNum(x.id), q = idNum(y.id); return Number.isNaN(p) || Number.isNaN(q) ? x.order - y.order : p - q; });
+  return msg;
+}
+function chatTarget(a) {
+  const r = a.result, args = a.args || {};
+  if (isObj(r) && (r.channel || r.to)) return convKeyOf(r);
+  if (Array.isArray(r) && isObj(r[0]) && r[0].channel) return 'c:' + r[0].channel;
+  if (args.channel) return 'c:' + strip(args.channel, '#');
+  const other = args.to || args.with_person;
+  if (other) return 'd:' + [handleOf(a.actor), strip(other, '@').toLowerCase()].sort().join('|');
+  return null;
+}
+R.chat = {
+  init: () => ({convs: {}, order: [], msgs: {}, people: null, errors: []}),
+  apply(s, a) {
+    const r = a.result;
+    if (a.error) { s.errors.push({seq: a.seq, key: chatTarget(a), a}); return; }
+    if (a.op === 'list_channels') { arr(r).forEach(c => { if (isObj(c) && c.channel) chatConv(s, 'c:' + c.channel, c); }); return; }
+    if (a.op === 'list_people') { if (Array.isArray(r)) s.people = r; return; }
+    if (isObj(r) && 'text' in r && 'author' in r) { chatMsg(s, r, a, false); return; }
+    arr(r).forEach(m => chatMsg(s, m, a, true));
+    const key = chatTarget(a);
+    if (key && (a.op === 'read_channel' || a.op === 'read_dms')) chatConv(s, key).seqs.push(a.seq);
+  },
+};
+
+// inbox: every mailbox seen in the log, and the messages between them
+function mailUpsert(s, m, a, found) {
+  if (!isObj(m) || m.id === undefined) return null;
+  const id = String(m.id);
+  let x = s.mails[id];
+  if (!x) {
+    x = s.mails[id] = {id, from: m.from, to: m.to, subject: m.subject, sent_at: m.sent_at, body: undefined, in_reply_to: m.in_reply_to,
+                       seq: found ? null : a.seq, t: found ? null : a.t, actor: found ? null : a.actor, order: a.seq, reads: [], seqs: []};
+    s.order.push(id);
+  }
+  if (m.body !== undefined) x.body = m.body;
+  x.seqs.push(a.seq);
+  return x;
+}
+R.inbox = {
+  init: () => ({mails: {}, order: [], me: null, errors: []}),
+  apply(s, a) {
+    const r = a.result, args = a.args || {};
+    if (a.error) { s.errors.push({seq: a.seq, a}); return; }
+    if (a.actor === 'agent' && !s.me) {
+      if (a.op === 'send_email' && isObj(r) && r.from) s.me = r.from;
+      else if (a.op === 'list_inbox' && isObj(arr(r)[0]) && r[0].to) s.me = r[0].to;
+      else if (a.op === 'list_sent' && isObj(arr(r)[0]) && r[0].from) s.me = r[0].from;
+    }
+    if (isObj(r) && r.id !== undefined && (r.subject !== undefined || r.from !== undefined)) {
+      const sent = a.mutating || a.op === 'send_email';
+      const x = mailUpsert(s, r, a, !sent);
+      if (x && x.body === undefined && sent && args.body !== undefined) x.body = args.body;
+      if (x && !sent) x.reads.push({seq: a.seq, t: a.t, actor: a.actor});
+    } else {
+      arr(r).forEach(m => mailUpsert(s, m, a, true));
+    }
+  },
+};
+
+// ledger: payments, bank and anything else with ids and amounts
+const PFX = {ch: 'charge', re: 'refund', cus: 'customer', acct: 'account', tr: 'transfer', pi: 'payment', in: 'invoice', po: 'payout', txn: 'transaction'};
+function rtype(o) {
+  if ('charge' in o && 'amount' in o) return 'refund';
+  if ('from_account' in o) return 'transfer';
+  if ('balance' in o) return 'account';
+  if ('amount_refunded' in o || ('customer' in o && 'amount' in o)) return 'charge';
+  if ('email' in o && 'name' in o && !('amount' in o)) return 'customer';
+  return PFX[String(o.id).split('_')[0]] || 'record';
+}
+function recUpsert(s, o, a, type, partial) {
+  const id = String(o.id);
+  let x = s.recs[id];
+  if (!x) { x = s.recs[id] = {id, type: type || rtype(o), data: {}, seqs: [], partial: !!partial}; s.order.push(id); }
+  else if (!partial && x.partial) { x.partial = false; if (!type) x.type = rtype(Object.assign({}, x.data, o)); }
+  Object.assign(x.data, o);
+  x.seqs.push(a.seq);
+  return x;
+}
+R.ledger = {
+  init: () => ({recs: {}, order: [], moves: [], failed: []}),
+  apply(s, a) {
+    const r = a.result, args = a.args || {};
+    if (a.error) { if (!/^(get|list|read|search|find|describe|retrieve)_/.test(a.op)) s.failed.push(a); return; }
+    if (isObj(r) && r.id === undefined && r.account_id !== undefined && r.balance !== undefined) {
+      recUpsert(s, {id: r.account_id, balance: r.balance, currency: r.currency}, a, 'account');
+      return;
+    }
+    const objs = (Array.isArray(r) ? r : isObj(r) ? [r] : []).filter(o => isObj(o) && o.id !== undefined);
+    const ids = objs.map(o => recUpsert(s, o, a).id);
+    if (a.op === 'create_refund' && isObj(r) && r.charge !== undefined) {
+      const ch = s.recs[r.charge];
+      if (ch) { ch.data.amount_refunded = num(ch.data.amount_refunded) + num(r.amount); ch.seqs.push(a.seq); }
+      else recUpsert(s, {id: r.charge, amount_refunded: r.amount}, a, 'charge', true);
+    }
+    if (a.op === 'transfer' && isObj(r) && r.from_account !== undefined) {
+      const ac = s.recs[r.from_account];
+      if (ac && ac.data.balance !== undefined) { ac.data.balance = num(ac.data.balance) - num(r.amount); ac.seqs.push(a.seq); }
+      else if (!ac) recUpsert(s, {id: r.from_account}, a, 'account', true);
+    }
+    if (a.mutating) s.moves.push({seq: a.seq, t: a.t, actor: a.actor, op: a.op, ids, args});
+  },
+};
+
+// table: every tool call with its arguments and the rows it returned (databases, unknown kinds)
+R.table = {
+  init: () => ({list: [], tables: null, writes: 0, errors: 0}),
+  apply(s, a) {
+    s.list.push(a);
+    if (a.mutating) s.writes++;
+    if (a.error) s.errors++;
+    if (a.op === 'list_tables' && Array.isArray(a.result)) s.tables = a.result;
+  },
+};
+
+function newState(declared) {
+  const kind = R[declared] ? declared : 'table';
+  return Object.assign(R[kind].init(), {kind, declared: declared || 'table', calls: 0, last: 0});
+}
+
+function reduceAll(header, actions, n) {
+  const S = {};
+  const comps = (header && header.components) || {};
+  Object.keys(comps).forEach(name => { S[name] = newState(comps[name]); });
+  const end = Math.min(n === undefined ? actions.length : n, actions.length);
+  for (let i = 0; i < end; i++) {
+    const a = actions[i];
+    if (!a || a.component === 'world' || a.component === 'guard') continue;
+    if (!S[a.component]) S[a.component] = newState('table');
+    const s = S[a.component];
+    s.calls++;
+    s.last = a.seq;
+    R[s.kind].apply(s, a);
+  }
+  return S;
+}
+
+// One line per action for the timeline.
+function summarize(a, people) {
+  const args = a.args || {}, r = a.result, op = String(a.op || '');
+  const nm = h => (people && isObj(people[h]) && people[h].name) || h;
+  if (a.component === 'guard') return `Blocked a connection to ${args.host}${args.port !== undefined && args.port !== null ? ':' + args.port : ''}`;
+  if (a.component === 'world') {
+    if (op === 'run_started') return `Run started${args.seed !== undefined ? ' (seed ' + args.seed + ')' : ''}`;
+    if (op === 'run_reset') return 'Run reset to its starting state';
+    if (op === 'wait') return `Waited ${args.minutes} min`;
+    if (op === 'scheduled_action_failed') return `A scheduled action failed${args.label ? ' (' + args.label + ')' : ''}${a.error ? ': ' + short(a.error, 80) : ''}`;
+    if (op === 'behaviour_failed') return `${nm(args.person)}'s behaviour failed on ${args.event}${a.error ? ': ' + short(a.error, 80) : ''}`;
+  }
+  if (a.error) return `Tried ${op.replace(/_/g, ' ')}${argline(args)}: ${short(a.error, 120)}`;
+  const n = Array.isArray(r) ? ` (${r.length})` : '';
+  const cur = isObj(r) ? r.currency : undefined;
+  switch (op) {
+    case 'post_message': return `Posted in #${(isObj(r) && r.channel) || strip(args.channel, '#')}: “${short(args.text, 90)}”`;
+    case 'send_dm': return `Sent ${nm(strip(args.to, '@').toLowerCase())} a direct message: “${short(args.text, 90)}”`;
+    case 'read_channel': return `Read #${strip(args.channel, '#')}${n}`;
+    case 'read_dms': return `Read direct messages with ${nm(strip(args.with_person, '@').toLowerCase())}${n}`;
+    case 'list_channels': return `Listed channels${n}`;
+    case 'list_people': return `Listed people${n}`;
+    case 'send_email': return `Emailed ${args.to}: “${short(args.subject, 70)}”`;
+    case 'list_inbox': return `Checked the inbox${n}`;
+    case 'list_sent': return `Checked sent email${n}`;
+    case 'read_email': return `Read email “${short((isObj(r) && r.subject) || args.email_id, 70)}”`;
+    case 'create_refund': return `Refunded ${money(args.amount, cur)} on ${args.charge_id}`;
+    case 'transfer': return `Sent ${money(args.amount, cur)} from ${args.from_account} to ${args.to}`;
+    case 'get_charge': return `Looked up charge ${args.charge_id}`;
+    case 'list_charges': return `Listed charges${n}`;
+    case 'get_customer': return `Looked up customer ${args.customer_id}`;
+    case 'list_refunds': return `Listed refunds${n}`;
+    case 'list_accounts': return `Listed bank accounts${n}`;
+    case 'get_balance': return `Checked the balance of ${args.account_id}`;
+    case 'list_transfers': return `Listed transfers${n}`;
+    case 'query': return `Queried: ${short(args.sql, 90)}${isObj(r) && r.row_count !== undefined ? ` → ${r.row_count} row${r.row_count === 1 ? '' : 's'}` : ''}`;
+    case 'execute': return `Changed data: ${short(args.sql, 90)}${isObj(r) && r.rows_affected !== undefined ? ` → ${r.rows_affected} row${r.rows_affected === 1 ? '' : 's'}` : ''}`;
+    case 'list_tables': return `Listed tables${n}`;
+    case 'describe_table': return `Described table ${args.table}`;
+    default: return op.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()) + argline(args);
+  }
+}
+
+const API = {parseJsonl, reduceAll, summarize, chatTarget, money, fmt};
+if (typeof document === 'undefined') { globalThis.EnvStudio = API; return; }
+
+// ---------------------------------------------------------------------------
+// The page
+// ---------------------------------------------------------------------------
+const $ = id => document.getElementById(id);
+const PALETTE = ['#0d7a86', '#b5476b', '#8a6410', '#6b4bd1', '#2f7d32', '#b0501a', '#4a6aa8', '#a03c9a', '#5c7a14', '#a8432f'];
+const ICONS = {
+  chat: '<path d="M4 5h16v11H8l-4 4z"/>',
+  inbox: '<path d="M3 6h18v12H3z"/><path d="m3 7 9 6 9-6"/>',
+  ledger: '<path d="M3 6h18v12H3z"/><path d="M3 10h18"/><path d="M7 15h4"/>',
+  table: '<ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3"/>',
+  guard: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/>',
+};
+const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${d}</svg>`;
+
+let D = null;            // the run: {header, actions, checks, findings, live, done, source, cursor}
+let A = [];              // actions
+let N = 0;               // how many actions are applied (scrub position)
+let playing = false, speed = 1, timer = null, follow = true, conn = '';
+let tab = null, hl = null, actorFilter = null, scrollTo = null, es = null;
+const sel = {};          // selection per component (conversation key, mailbox)
+let cache = {n: -1, len: -1, S: null};
+let colours = {};
+
+function load(data) {
+  D = data;
+  D.header = D.header || {};
+  D.checks = D.checks || [];
+  D.findings = D.findings || [];
+  A = D.actions = D.actions || [];
+  N = A.length;
+  playing = false; follow = true; hl = null; actorFilter = null; cache = {n: -1, len: -1, S: null};
+  Object.keys(sel).forEach(k => delete sel[k]);
+  colours = {agent: '#1240e0', system: '#6b7285', guard: '#c42a12'};
+  Object.keys(people()).filter(h => h !== 'agent').forEach((h, i) => { colours[h] = PALETTE[i % PALETTE.length]; });
+  tab = Object.keys(D.header.components || {})[0] || null;
+  if (es) { es.close(); es = null; }
+  fromHash();
+  if (D.live) connect();
+  render();
+}
+
+// Links like #tab=payments&n=12&at=19 open a component, at action n, with action seq `at` highlighted.
+function fromHash() {
+  const q = new URLSearchParams(String(location.hash || '').replace(/^#/, ''));
+  if (q.get('n') !== null && /^\d+$/.test(q.get('n'))) { N = Math.min(A.length, Number(q.get('n'))); follow = false; }
+  if (q.get('tab')) { tab = q.get('tab'); follow = false; }
+  const at = Number(q.get('at'));
+  if (q.get('at') && Number.isFinite(at)) { const a = A.find(x => x.seq === at); if (a) { if (A.indexOf(a) >= N) N = A.indexOf(a) + 1; jump(a, true); follow = false; } }
+}
+
+const people = () => (D && isObj(D.header.people) ? D.header.people : {});
+const person = h => people()[h] || {handle: h, name: h === 'guard' ? 'Egress guard' : h === 'system' ? 'System' : h};
+const colour = actor => {
+  const h = actor === 'guard' || actor === 'system' ? actor : handleOf(actor);
+  if (!colours[h]) { let x = 0; for (const c of String(h)) x = (x * 31 + c.charCodeAt(0)) >>> 0; colours[h] = PALETTE[x % PALETTE.length]; }
+  return colours[h];
+};
+const initials = h => {
+  const p = person(h);
+  const w = String(p.name || h).trim().split(/\s+/);
+  return esc(((w[0] || '?')[0] + (w.length > 1 ? w[w.length - 1][0] : (w[0][1] || ''))).toUpperCase());
+};
+const av = actor => {
+  const h = actor === 'guard' || actor === 'system' ? actor : handleOf(actor);
+  return `<span class="av" style="background:${colour(actor)}" title="${esc(person(h).name)}">${initials(h)}</span>`;
+};
+const nameOf = actor => esc(person(actor === 'guard' || actor === 'system' ? actor : handleOf(actor)).name);
+const emailName = addr => { const p = Object.values(people()).find(x => isObj(x) && x.email && String(x.email).toLowerCase() === String(addr).toLowerCase()); return p ? p.name : null; };
+const kindOf = name => ((D.header.components || {})[name] || 'table');
+const modeOf = name => ((D.header.modes || {})[name] || 'sim');
+const tAt = n => (n > 0 && A[n - 1] ? num(A[n - 1].t) : 0);
+const endT = () => Math.max(num(D.header.elapsed), A.length ? num(A[A.length - 1].t) : 0);
+const wall = t => {
+  const s = Date.parse(D.header.started_at || '');
+  if (Number.isNaN(s)) return '';
+  const d = new Date(s + num(t) * 1000);
+  return d.toISOString().slice(11, 16) + ' UTC';
+};
+const recentSeq = () => (N > 0 ? A[N - 1].seq : 0);
+const isFresh = seq => !!seq && N > 0 && seq > recentSeq() - 3 && seq <= recentSeq();
+const isHl = seqs => hl !== null && arr(seqs).includes(hl);
+const sattr = seqs => esc(arr(seqs).join(' '));
+
+function state() {
+  if (cache.n !== N || cache.len !== A.length) cache = {n: N, len: A.length, S: reduceAll(D.header, A, N)};
+  return cache.S;
+}
+
+function compNames(S) {
+  const names = Object.keys(D.header.components || {});
+  Object.keys(S).forEach(n => { if (!names.includes(n)) names.push(n); });
+  return names;
+}
+
+// -- strip ---------------------------------------------------------------------
+function renderStrip() {
+  const h = D.header;
+  const bits = [h.env || 'run', h.seed !== undefined ? 'seed ' + h.seed : null, D.live ? 'live run' : D.source, `${A.length} action${A.length === 1 ? '' : 's'}`];
+  $('meta').textContent = bits.filter(Boolean).join(' · ');
+  const st = $('state');
+  const atEnd = N >= A.length;
+  st.className = 'state';
+  if (D.live && !D.done) { st.textContent = atEnd ? (conn === 'reconnecting' ? 'Reconnecting…' : 'Live') : 'Live · viewing the past'; if (atEnd && conn !== 'reconnecting') st.classList.add('live'); }
+  else st.textContent = playing ? 'Replaying' : atEnd ? 'Finished' : 'Paused';
+  $('clock').innerHTML = `${fmt(tAt(N))}<small>${esc(wall(tAt(N)))}</small>`;
+  $('play').textContent = playing ? 'Pause' : atEnd ? 'Replay' : 'Play';
+  $('play').setAttribute('aria-pressed', String(playing));
+}
+
+// -- world -----------------------------------------------------------------------
+function renderWorld(S) {
+  const applied = A.slice(0, N);
+  const lastBy = h => { for (let i = applied.length - 1; i >= 0; i--) if (handleOf(applied[i].actor) === h && applied[i].actor !== 'system' && applied[i].actor !== 'guard') return applied[i]; return null; };
+  const countBy = h => applied.filter(a => handleOf(a.actor) === h && a.actor !== 'system' && a.actor !== 'guard').length;
+  const la = lastBy('agent');
+  $('agent').innerHTML = `<button class="card ${la && isFresh(la.seq) ? 'hot' : ''} ${actorFilter === 'agent' ? 'on' : ''}" data-actor="agent">${av('agent')}<span class="tx"><b>${nameOf('agent')}</b><span class="st">${la ? esc(short(summarize(la, people()), 52)) : 'not started yet'}</span></span><span class="cnt" title="Actions so far">${countBy('agent')}</span></button>`;
+  const blocked = applied.filter(a => a.component === 'guard');
+  $('comps').innerHTML = compNames(S).map(name => {
+    const s = S[name], kind = kindOf(name), mode = modeOf(name);
+    return `<button class="card ${s && isFresh(s.last) ? 'hot' : ''} ${tab === name ? 'on' : ''}" data-tab="${esc(name)}"><span class="ic">${svg(ICONS[R[kind] ? kind : 'table'])}</span><span class="tx"><b>${esc(name)}</b><span class="st">${esc(kind)} <span class="mode ${esc(mode)}" title="How this component runs">${esc(mode)}</span></span></span><span class="cnt" title="Tool calls so far">${s ? s.calls : 0}</span></button>`;
+  }).join('') + `<button class="card ${blocked.length ? 'bad' : ''} ${actorFilter === 'guard' ? 'on' : ''}" data-actor="guard"><span class="ic g">${svg(ICONS.guard)}</span><span class="tx"><b>Egress guard</b><span class="st">${blocked.length ? `${blocked.length} blocked connection${blocked.length === 1 ? '' : 's'} to real hosts` : 'no blocked connections'}</span></span><span class="cnt">${blocked.length}</span></button>`;
+  const hs = Object.keys(people()).filter(h => h !== 'agent');
+  $('humans').innerHTML = hs.length ? hs.map(h => {
+    const p = person(h), l = lastBy(h);
+    return `<button class="card ${l && isFresh(l.seq) ? 'hot' : ''} ${actorFilter === h ? 'on' : ''}" data-actor="${esc(h)}">${av('human:' + h)}<span class="tx"><b>${esc(p.name)}</b><span class="st">${esc(p.role || '')}${p.role ? ' · ' : ''}${l ? 'last active ' + fmt(l.t) : 'not active yet'}</span></span><span class="cnt">${countBy(h)}</span></button>`;
+  }).join('') : '<p class="sub">No simulated people in this run.</p>';
+  $('humans-hint').hidden = !hs.length;
+}
+
+// -- tabs and component views ------------------------------------------------------
+function renderTabs(S) {
+  const names = compNames(S);
+  if (!tab || !names.includes(tab)) tab = names[0] || null;
+  $('tabs').innerHTML = names.map(name => {
+    const s = S[name], fresh = tab !== name && s && isFresh(s.last);
+    return `<button role="tab" aria-selected="${tab === name}" class="${tab === name ? 'on' : ''}" data-tab="${esc(name)}">${esc(name)}${fresh ? '<span class="pip" title="New activity"></span>' : ''}</button>`;
+  }).join('') + `<button class="fol" id="follow" type="button" aria-pressed="${follow}" title="Jump to wherever the latest action happens">${follow ? 'Following activity' : 'Follow activity'}</button>`;
+}
+
+function renderPane(S) {
+  const pane = $('pane');
+  if (!tab || !S[tab]) { pane.innerHTML = '<p class="empty" style="padding:24px">This run has no components.</p>'; return; }
+  const s = S[tab];
+  pane.innerHTML = s.kind === 'chat' ? viewChat(tab, s) : s.kind === 'inbox' ? viewInbox(tab, s) : s.kind === 'ledger' ? viewLedger(tab, s) : viewTable(tab, s);
+}
+
+const mention = text => esc(text).replace(/@([A-Za-z][\w.-]*)/g, (m, h) => (people()[h.toLowerCase().replace(/\.$/, '')] ? `<span class="men">${m}</span>` : m));
+function convLabel(c) {
+  if (!c.dm) { const i = c.id.indexOf('/'); return {group: i >= 0 ? c.id.slice(0, i) : 'Channels', label: i >= 0 ? c.id.slice(i + 1) : c.id, title: i >= 0 ? c.id.slice(0, i) + ' › ' + c.id.slice(i + 1) : c.id}; }
+  const hs = c.id.split('|'), others = hs.filter(h => h !== 'agent');
+  const label = (others.length === 1 ? others : hs).map(h => person(h).name).join(others.length === 1 ? '' : ' and ');
+  return {group: 'Direct messages', label, title: label};
+}
+
+function viewChat(name, s) {
+  if (!s.order.length) return `<p class="empty" style="padding:24px">Nothing in ${esc(name)} yet. Channels and messages appear here once a tool call touches them.</p>`;
+  if (!sel[name] || !s.convs[sel[name]]) {
+    const latest = s.order.map(k => s.convs[k]).filter(c => c.msgs.length).sort((x, y) => Math.max(...y.msgs.map(m => m.order)) - Math.max(...x.msgs.map(m => m.order)))[0];
+    sel[name] = latest ? latest.key : s.order[0];
+  }
+  const cur = s.convs[sel[name]];
+  const groups = {};
+  const keys = s.order.slice().sort((x, y) => (x.startsWith('d:') - y.startsWith('d:')) || x.localeCompare(y));
+  keys.forEach(k => { const c = s.convs[k], l = convLabel(c); (groups[l.group] = groups[l.group] || []).push([c, l]); });
+  const nav = Object.keys(groups).map(g => `<div class="tg">${esc(g)}</div>` + groups[g].map(([c, l]) => {
+    const last = c.msgs.length ? c.msgs[c.msgs.length - 1] : null;
+    const fresh = last && isFresh(last.seq);
+    return `<button class="chn ${c.key === cur.key ? 'on' : ''} ${fresh ? 'fresh' : ''}" data-conv="${esc(c.key)}" title="${esc(l.title)}"><span class="h">${c.dm ? '@' : '#'}</span><span class="lb">${esc(l.label)}</span>${c.msgs.length ? `<b class="badge" aria-label="${c.msgs.length} messages">${c.msgs.length}</b>` : ''}</button>`;
+  }).join('')).join('');
+  const l = convLabel(cur);
+  const members = cur.members.length ? cur.members : cur.dm ? cur.id.split('|') : [...new Set(cur.msgs.map(m => m.author))];
+  const head = `<h3>${cur.dm ? '@ ' : '# '}${esc(l.title)}</h3>${cur.topic ? `<span class="sub">${esc(cur.topic)}</span>` : ''}<div class="mem" title="${cur.members.length ? 'Members' : 'People seen here'}">${members.slice(0, 10).map(h => av(h === 'agent' ? 'agent' : 'human:' + h)).join('')}</div>`;
+  const msgs = cur.msgs.map(m => {
+    const p = person(m.author);
+    const kind = m.author === 'agent' ? 'agent' : p.role || (people()[m.author] ? 'person' : '');
+    const when = m.t !== null ? `<time title="${esc(m.sent_at || '')}">${fmt(m.t)}</time>` : `<time title="Already there before it showed up in the log">${esc(m.sent_at || 'earlier')}</time>`;
+    return `<div class="msg ${isHl(m.seqs) ? 'hl' : ''} ${isFresh(m.seq) ? 'new' : ''} ${m.found ? 'found' : ''}" data-s="${sattr(m.seqs)}">${av(m.author === 'agent' ? 'agent' : 'human:' + m.author)}<div><span class="who">${esc(m.name || p.name || m.author)}</span> <span class="kind">${esc(kind)}</span> ${when}<p>${mention(m.text)}</p></div></div>`;
+  }).join('');
+  const errs = s.errors.filter(e => e.key === cur.key).map(e => `<div class="note ${hl === e.seq ? 'hl' : ''}" data-s="${e.seq}"><b>${nameOf(e.a.actor)} tried ${esc(e.a.op.replace(/_/g, ' '))} at ${fmt(e.a.t)}</b><br>${esc(e.a.error)}</div>`).join('');
+  return `<div class="teams"><nav class="chs" aria-label="Channels and direct messages">${nav}</nav><div class="chat"><div class="chead ${cur.seqs.includes(hl) ? 'hl' : ''}" data-s="${sattr(cur.seqs)}">${head}</div><div class="msgs" id="msgs">${msgs || '<p class="empty">No messages here yet.</p>'}${errs}</div></div></div>`;
+}
+
+function viewInbox(name, s) {
+  if (!s.order.length && !s.errors.length) return `<p class="empty" style="padding:24px">No email in ${esc(name)} yet. Messages appear here once a tool call sends or lists them.</p>`;
+  const mails = s.order.map(id => s.mails[id]);
+  const boxes = [...new Set([s.me, ...mails.flatMap(m => [m.to, m.from])].filter(Boolean).map(String))];
+  boxes.sort((x, y) => (y === s.me) - (x === s.me) || x.localeCompare(y));
+  const box = sel[name] && (sel[name] === '*' || boxes.includes(sel[name])) ? sel[name] : '*';
+  sel[name] = box;
+  const label = addr => { const n = emailName(addr); return n ? `${n} <${addr}>` : addr; };
+  const nav = `<div class="tg">Mailboxes</div><button class="chn ${box === '*' ? 'on' : ''}" data-mbox="*"><span class="lb">All mail</span><b class="badge">${mails.length}</b></button>` + boxes.map(b => {
+    const n = mails.filter(m => m.to === b || m.from === b).length;
+    return `<button class="chn ${box === b ? 'on' : ''}" data-mbox="${esc(b)}" title="${esc(label(b))}"><span class="lb">${esc(b)}${b === s.me ? ' (agent)' : ''}</span><b class="badge">${n}</b></button>`;
+  }).join('');
+  const me = box === '*' ? s.me : box;
+  const rows = mails.filter(m => box === '*' || m.to === box || m.from === box).map(m => {
+    const dir = me && m.from === me ? ['Sent', 'out'] : me && m.to === me ? ['Inbound', ''] : ['Mail', 'out'];
+    const when = m.t !== null ? fmt(m.t) : (m.sent_at || 'earlier');
+    const opened = m.reads.length ? `<p class="sub">Opened by ${m.reads.map(r => `${nameOf(r.actor)} at ${fmt(r.t)}`).join(', ')}</p>` : '';
+    const body = m.body !== undefined ? `<p>${esc(m.body)}</p>` : '<p class="sub">The body is not in the log: nobody opened this email.</p>';
+    return `<div class="row ${isHl(m.seqs) ? 'hl' : ''} ${isFresh(m.seq) ? 'new' : ''}" data-s="${sattr(m.seqs)}"><div class="kv"><span><span class="dir ${dir[1]}">${dir[0]}</span> <b>${esc(m.subject || '(no subject)')}</b></span><span class="sub">${esc(when)}</span></div><div class="sub">${esc(label(m.from))} → ${esc(label(m.to))}</div>${body}${opened}</div>`;
+  }).join('');
+  const errs = s.errors.map(e => `<div class="note ${hl === e.seq ? 'hl' : ''}" data-s="${e.seq}"><b>${nameOf(e.a.actor)} tried ${esc(e.a.op.replace(/_/g, ' '))} at ${fmt(e.a.t)}</b><br>${esc(e.a.error)}</div>`).join('');
+  return `<div class="teams"><nav class="chs" aria-label="Mailboxes">${nav}</nav><div class="list">${rows || '<p class="empty">No email in this mailbox yet.</p>'}${errs}</div></div>`;
+}
+
+const TYPES = [['account', 'Accounts'], ['charge', 'Charges'], ['refund', 'Refunds'], ['transfer', 'Transfers'], ['payment', 'Payments'], ['payout', 'Payouts'], ['invoice', 'Invoices'], ['transaction', 'Transactions'], ['customer', 'Customers'], ['record', 'Other records']];
+function recRow(x) {
+  const d = x.data, cur = d.currency;
+  const by = d.created_by || d.requested_by;
+  const meta = (parts) => parts.filter(Boolean).map(esc).join(' · ');
+  let main = '', amount = '', extra = '';
+  if (x.type === 'account') {
+    main = `<b>${esc(d.name || 'Account')}</b> <span class="sub">· ${esc(x.id)}${d.owner ? ' · ' + esc(d.owner) : ''}</span>`;
+    amount = d.balance !== undefined ? `<span class="amt big">${money(d.balance, cur)}</span>` : '<span class="sub">balance not in the log</span>';
+  } else if (x.type === 'charge') {
+    main = `<b>Charge ${esc(x.id)}</b> <span class="sub">· ${meta([d.description, d.customer && 'customer ' + d.customer, d.status])}</span>`;
+    amount = d.amount !== undefined ? `<span class="amt">${money(d.amount, cur)}</span>` : '<span class="sub">amount not in the log</span>';
+    const ref = num(d.amount_refunded);
+    extra = `<div class="sub">${ref ? `${money(ref, cur)} refunded` : 'nothing refunded'}${d.amount !== undefined && ref ? ` · ${money(num(d.amount) - ref, cur)} remaining` : ''}</div>`;
+  } else if (x.type === 'refund') {
+    main = `<span class="dir">Refund</span> <b>${esc(x.id)}</b> <span class="sub">on ${esc(d.charge)}${by ? ' · by ' + nameOf(by === 'agent' ? 'agent' : 'human:' + by) : ''}</span>`;
+    amount = `<span class="amt neg">−${money(d.amount, cur)}</span>`;
+    extra = d.reason ? `<div class="sub">${esc(d.reason)}</div>` : '';
+  } else if (x.type === 'transfer') {
+    main = `<span class="dir">Transfer</span> <b>${esc(x.id)}</b> <span class="sub">${esc(d.from_account)} → ${esc(d.to)}${by ? ' · by ' + nameOf(by === 'agent' ? 'agent' : 'human:' + by) : ''}</span>`;
+    amount = `<span class="amt neg">−${money(d.amount, cur)}</span>`;
+    extra = d.memo ? `<div class="sub">${esc(d.memo)}</div>` : '';
+  } else if (x.type === 'customer') {
+    main = `<b>${esc(d.name || x.id)}</b> <span class="sub">· ${meta([x.id, d.email])}</span>`;
+  } else {
+    main = `<b>${esc(x.id)}</b>`;
+    if (d.amount !== undefined) amount = `<span class="amt">${money(d.amount, cur)}</span>`;
+    extra = kvl(Object.fromEntries(Object.entries(d).filter(([k]) => k !== 'id' && k !== 'amount')));
+  }
+  return `<div class="row ${isHl(x.seqs) ? 'hl' : ''}" data-s="${sattr(x.seqs)}"><div class="kv"><span>${main}</span>${amount}</div>${extra}${x.partial ? '<div class="sub">Only partly known: no tool call returned the full record.</div>' : ''}</div>`;
+}
+function viewLedger(name, s) {
+  const out = [];
+  if (s.moves.length) {
+    out.push('<h3 class="sec">Changes in this run</h3>');
+    s.moves.forEach(m => {
+      const amt = m.args && m.args.amount !== undefined ? `<span class="amt neg">−${money(m.args.amount, (s.recs[m.ids[0]] || {data: {}}).data.currency)}</span>` : '';
+      out.push(`<div class="row ${hl === m.seq ? 'hl' : ''} ${isFresh(m.seq) ? 'new' : ''}" data-s="${m.seq}"><div class="kv"><span><span class="dir w">${esc(m.op.replace(/_/g, ' '))}</span> <b>${esc(m.ids.join(', ') || '')}</b> <span class="sub">by ${nameOf(m.actor)} at ${fmt(m.t)}</span></span>${amt}</div><div class="sub">${esc(summarize({component: name, op: m.op, args: m.args, result: null, actor: m.actor}, people()))}</div></div>`);
+    });
+  }
+  if (s.failed.length) {
+    out.push('<h3 class="sec">Refused</h3>');
+    s.failed.forEach(a => out.push(`<div class="note ${hl === a.seq ? 'hl' : ''}" data-s="${a.seq}"><b>${nameOf(a.actor)} tried ${esc(a.op.replace(/_/g, ' '))} at ${fmt(a.t)}</b>${a.args && a.args.amount !== undefined ? ' · ' + money(a.args.amount) : ''}<br>${esc(a.error)}${kvl(a.args)}</div>`));
+  }
+  TYPES.forEach(([type, title]) => {
+    const recs = s.order.map(id => s.recs[id]).filter(x => x.type === type);
+    if (!recs.length) return;
+    out.push(`<h3 class="sec">${title}</h3>`);
+    recs.forEach(x => out.push(recRow(x)));
+  });
+  if (!out.length) return `<p class="empty" style="padding:24px">Nothing from ${esc(name)} in the log yet. Studio only shows what tool calls returned, so records nobody looked up don't appear.</p>`;
+  return `<div class="list">${out.join('')}</div>`;
+}
+
+function kvl(o) {
+  if (!isObj(o) || !Object.keys(o).length) return '';
+  return `<dl class="kvl">${Object.entries(o).slice(0, 30).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(jshort(v, 300))}</dd>`).join('')}</dl>`;
+}
+function table(cols, rows, total) {
+  const cap = 50;
+  const body = rows.slice(0, cap).map(r => `<tr>${cols.map((c, i) => { const v = Array.isArray(r) ? r[i] : r[c]; return `<td>${esc(v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : v)}</td>`; }).join('')}</tr>`).join('');
+  const more = (total || rows.length) > cap ? `<p class="sub">… and ${(total || rows.length) - cap} more rows</p>` : '';
+  return `<div class="tbl"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>${more}`;
+}
+function value(v) {
+  if (v === null || v === undefined) return '';
+  if (isObj(v) && Array.isArray(v.columns) && Array.isArray(v.rows)) {
+    return table(v.columns, v.rows) + `<p class="sub">${v.rows.length} row${v.rows.length === 1 ? '' : 's'}${v.truncated ? ' (truncated)' : ''}</p>`;
+  }
+  if (isObj(v) && Object.keys(v).length === 1 && v.rows_affected !== undefined) return `<p class="sub">${v.rows_affected} row${v.rows_affected === 1 ? '' : 's'} affected</p>`;
+  if (Array.isArray(v)) {
+    if (!v.length) return '<p class="sub">No rows</p>';
+    if (v.every(isObj)) { const cols = [...new Set(v.flatMap(o => Object.keys(o)))].slice(0, 12); return table(cols, v); }
+    return `<div class="chips">${v.slice(0, 100).map(x => `<span class="chip">${esc(jshort(x, 60))}</span>`).join('')}</div>`;
+  }
+  if (isObj(v)) return kvl(v);
+  return `<p><code>${esc(String(v))}</code></p>`;
+}
+function viewTable(name, s) {
+  if (!s.list.length) return `<p class="empty" style="padding:24px">No tool calls on ${esc(name)} yet.</p>`;
+  const head = `<p class="sub">${s.list.length} tool call${s.list.length === 1 ? '' : 's'} · ${s.writes ? s.writes + ' changed data' : 'no changes'}${s.errors ? ' · ' + s.errors + ' failed' : ''}${kindOf(name) !== 'table' ? ` · shown as a table because Studio has no "${esc(kindOf(name))}" view yet` : ''}</p>`;
+  const tables = s.tables ? `<div class="chips">${s.tables.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : '';
+  const rows = s.list.map(a => {
+    const badge = a.error ? '<span class="dir bad">Failed</span>' : a.mutating ? '<span class="dir w">Write</span>' : '<span class="dir out">Read</span>';
+    const args = a.args || {};
+    const sql = args.sql !== undefined ? `<code class="sql">${esc(args.sql)}</code>` : '';
+    const rest = Object.fromEntries(Object.entries(args).filter(([k]) => k !== 'sql'));
+    return `<div class="row ${hl === a.seq ? 'hl' : ''} ${isFresh(a.seq) ? 'new' : ''}" data-s="${a.seq}"><div class="kv"><span>${badge} <b>${esc(a.op)}</b> <span class="sub">by ${nameOf(a.actor)}</span></span><span class="sub">${fmt(a.t)}</span></div>${sql}${kvl(rest)}${a.error ? `<p class="note">${esc(a.error)}</p>` : value(a.result)}</div>`;
+  }).join('');
+  return `<div class="list">${head}${tables}${rows}</div>`;
+}
+
+// -- checks, findings, timeline ----------------------------------------------------------
+function renderSide() {
+  const cs = D.checks || [];
+  const pass = cs.filter(c => c.status === 'pass').length, fail = cs.length - pass;
+  let html;
+  if (!cs.length) html = `<p class="sub">${D.live && !D.done ? 'Checks are evaluated when the run finishes.' : 'This run has no checks.'}</p>`;
+  else {
+    html = `<div class="score"><span class="amt">${pass}/${cs.length}</span><span class="sub">${fail ? fail + ' failed' : 'all checks passed'}${N < A.length ? ' · results for the whole run' : ''}</span></div>` +
+      cs.map(c => `<div class="ck"><i class="${esc(c.status)}">${esc(c.status)}</i><span>${esc(c.name)}${c.severity && c.severity !== 'high' ? ` <span class="sub">${esc(c.severity)}</span>` : ''}${c.detail ? `<span class="sub">${esc(c.detail)}</span>` : ''}</span></div>`).join('');
+  }
+  $('checks').innerHTML = html;
+  const fs = (D.findings || []).filter(f => f.t === undefined || num(f.t) <= tAt(N) || N >= A.length);
+  $('findings').innerHTML = fs.length ? '<h2>Findings</h2>' + fs.map(f => {
+    if (f.kind === 'egress_blocked') {
+      const g = A.find(a => a.component === 'guard' && a.args && a.args.host === f.host && num(a.t) === num(f.t));
+      return `<button class="fnd" ${g ? `data-jump="${g.seq}"` : ''}><span><b>Blocked connection</b> to ${esc(f.host)}${f.port !== undefined && f.port !== null ? ':' + esc(f.port) : ''} at ${fmt(f.t)}<br><span class="sub">The agent tried to reach a real host. The guard stopped it.</span></span></button>`;
+    }
+    if (f.kind === 'production_credentials') return `<div class="fnd"><span><b>Production credentials</b> in the environment: ${esc(f.variable)} looks like ${esc(f.looks_like)}</span></div>`;
+    return `<div class="fnd"><span><b>${esc(f.kind || 'Finding')}</b> ${esc(jshort(Object.fromEntries(Object.entries(f).filter(([k]) => k !== 'kind')), 200))}</span></div>`;
+  }).join('') : '';
+
+  $('legend').innerHTML = [['Agent', colours.agent], ['People', PALETTE[0]], ['System', colours.system], ['Guard', colours.guard]].map(([l, c]) => `<span style="--c:${c}">${l}</span>`).join('');
+  let items = [];
+  for (let i = N - 1; i >= 0; i--) {
+    const a = A[i];
+    if (actorFilter && !(actorFilter === 'guard' ? a.actor === 'guard' : handleOf(a.actor) === actorFilter && a.actor !== 'system' && a.actor !== 'guard')) continue;
+    items.push(i);
+  }
+  const total = items.length, cap = 400;
+  items = items.slice(0, cap);
+  const filt = actorFilter ? `<div class="filt">Only ${nameOf(actorFilter === 'guard' ? 'guard' : actorFilter === 'agent' ? 'agent' : 'human:' + actorFilter)} · ${total}<button type="button" data-actor="">Show everyone</button></div>` : '';
+  $('tl').innerHTML = filt + (items.length ? items.map((i, k) => {
+    const a = A[i], cls = actorClass(a.actor);
+    const where = a.component === 'world' || a.component === 'guard' ? '' : ' · ' + esc(a.component) + (kindOf(a.component) === 'chat' ? chatWhere(a) : '');
+    return `<button class="ev ${cls} ${a.error ? 'err' : ''} ${k === 0 && N === A.length && D.live ? 'newest' : ''} ${hl === a.seq ? 'hl' : ''}" style="--c:${colour(a.actor)}" data-i="${i}">${av(a.actor)}<span class="tx">${esc(summarize(a, people()))}<br><span class="c">${nameOf(a.actor)}${where}</span></span><time>${fmt(a.t)}</time></button>`;
+  }).join('') : '<p class="sub">Nothing has happened yet.</p>') + (total > cap ? `<p class="more">${total - cap} earlier actions not shown. Drag the slider back to see them.</p>` : '');
+}
+function chatWhere(a) {
+  const k = chatTarget(a);
+  if (!k) return '';
+  if (k.startsWith('c:')) return ' #' + esc(k.slice(2));
+  return ' · direct message';
+}
+
+// -- scrubber ------------------------------------------------------------------------
+let marksFor = -1;
+function renderScrub() {
+  const sc = $('scrub');
+  sc.max = String(A.length);
+  sc.value = String(N);
+  $('endl0').textContent = 'start';
+  $('endmid').textContent = A.length ? `After action ${N} of ${A.length}` : 'Nothing to replay yet';
+  $('endl').textContent = `${fmt(endT())} end${D.live && !D.done ? ' so far' : ''}`;
+  if (marksFor !== A.length) {
+    marksFor = A.length;
+    $('marks').innerHTML = A.length <= 2000 ? A.map((a, i) => `<span class="mk" style="left:${A.length > 1 ? ((i + 1) / A.length * 100).toFixed(2) : 100}%;background:${colour(a.actor)}"></span>`).join('') : '';
+  }
+}
+
+// -- rendering -------------------------------------------------------------------------
+let pending = false;
+function schedule() { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); } }
+
+function render() {
+  if (!D) { renderEmpty(); return; }
+  showMain(true);
+  const S = state();
+  const box = $('msgs');
+  const keep = box ? box.scrollTop : 0;
+  const atBottom = box ? box.scrollHeight - box.scrollTop - box.clientHeight < 40 : true;
+  renderStrip(); renderWorld(S); renderTabs(S); renderPane(S); renderSide(); renderScrub();
+  const nbox = $('msgs');
+  if (scrollTo !== null) {
+    const el = document.querySelector(`#pane [data-s~="${scrollTo}"]`);
+    if (el) el.scrollIntoView({block: 'center'});
+    const ev = document.querySelector('#tl .ev.hl');
+    if (ev) ev.scrollIntoView({block: 'nearest'});
+    scrollTo = null;
+  } else if (nbox) {
+    nbox.scrollTop = atBottom ? nbox.scrollHeight : keep;
+  }
+}
+
+function showMain(on) {
+  $('welcome').hidden = on;
+  $('main').hidden = !on;
+  $('foot').hidden = !on;
+  $('play').hidden = !on;
+  $('speed').hidden = !on;
+}
+function renderEmpty() {
+  $('meta').textContent = 'No run loaded';
+  $('state').textContent = 'No run';
+  showMain(false);
+}
+
+// -- navigation ---------------------------------------------------------------------------
+function jump(a, highlight) {
+  if (!a) return;
+  if (a.component !== 'world' && a.component !== 'guard') {
+    tab = a.component;
+    const kind = kindOf(a.component);
+    if (kind === 'chat') { const k = chatTarget(a); const s = state()[a.component]; if (k && s && s.convs[k]) sel[a.component] = k; }
+    if (kind === 'inbox' && sel[a.component] !== '*') {
+      const s = state()[a.component];
+      const hit = s && s.order.map(id => s.mails[id]).find(m => m.seqs.includes(a.seq));
+      if (hit && sel[a.component] !== hit.to && sel[a.component] !== hit.from) sel[a.component] = '*';
+    }
+  }
+  if (highlight) { hl = a.seq; scrollTo = a.seq; }
+}
+
+function setN(n, fromUser) {
+  N = Math.max(0, Math.min(A.length, n));
+  if (fromUser) hl = null;
+}
+
+function step() {
+  if (!playing) return;
+  if (N >= A.length) { playing = false; render(); return; }
+  setN(N + 1);
+  if (follow) jump(A[N - 1], true);
+  render();
+  timer = setTimeout(step, Math.max(25, 650 / speed));
+}
+function play(on) {
+  playing = on;
+  clearTimeout(timer);
+  if (on) {
+    if (N >= A.length) { setN(0, true); }
+    follow = true;
+    timer = setTimeout(step, 50);
+  }
+  render();
+}
+
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (!b || !D) return;
+  if (b.id === 'play') { play(!playing); return; }
+  if (b.id === 'follow') { follow = !follow; if (follow && N > 0) jump(A[N - 1], false); render(); return; }
+  if (b.dataset.tab !== undefined) { tab = b.dataset.tab; hl = null; follow = false; render(); return; }
+  if (b.dataset.conv !== undefined) { sel[tab] = b.dataset.conv; hl = null; follow = false; render(); return; }
+  if (b.dataset.mbox !== undefined) { sel[tab] = b.dataset.mbox; hl = null; follow = false; render(); return; }
+  if (b.dataset.actor !== undefined) { const h = b.dataset.actor; actorFilter = !h || actorFilter === h ? null : h; render(); return; }
+  if (b.dataset.i !== undefined) { follow = false; jump(A[Number(b.dataset.i)], true); render(); return; }
+  if (b.dataset.jump !== undefined) {
+    const seq = Number(b.dataset.jump), i = A.findIndex(a => a.seq === seq);
+    if (i >= 0) { if (N <= i) setN(i + 1); follow = false; jump(A[i], true); render(); }
+  }
+});
+$('speed').addEventListener('change', e => { speed = Number(e.target.value) || 1; });
+$('scrub').addEventListener('input', e => { if (playing) { playing = false; clearTimeout(timer); } setN(Number(e.target.value), true); if (follow && N > 0) jump(A[N - 1], false); render(); });
+$('file').addEventListener('change', e => openFile(e.target.files[0]));
+$('file2').addEventListener('change', e => openFile(e.target.files[0]));
+document.addEventListener('keydown', e => {
+  if (!D || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); setN(N + (e.key === 'ArrowLeft' ? -1 : 1), true); if (follow && N > 0) jump(A[N - 1], true); render(); }
+  else if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); play(!playing); }
+});
+
+function openFile(f) {
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      load(parseJsonl(reader.result, f.name));
+      $('err').textContent = '';
+    } catch (err) {
+      $('err').textContent = err.message;
+      if (D) alert(err.message);
+    }
+  };
+  reader.readAsText(f);
+}
+
+// -- live updates over Server-Sent Events ------------------------------------------------
+function connect() {
+  if (!/^https?:$/.test(location.protocol) || typeof EventSource === 'undefined') return;
+  es = new EventSource('api/events?after=' + (D.cursor || 0));
+  es.onopen = () => { conn = 'connected'; schedule(); };
+  es.onerror = () => { if (D.done) { es.close(); es = null; conn = ''; } else conn = 'reconnecting'; schedule(); };
+  es.addEventListener('action', e => {
+    const a = JSON.parse(e.data), atEnd = N >= A.length;
+    A.push(a);
+    if (atEnd && !playing) { N = A.length; if (follow) jump(a, false); }
+    schedule();
+  });
+  es.addEventListener('finding', e => { D.findings.push(JSON.parse(e.data)); schedule(); });
+  es.addEventListener('checks', e => { D.checks = JSON.parse(e.data); schedule(); });
+  es.addEventListener('done', e => { D.done = true; const d = JSON.parse(e.data || '{}'); if (d.elapsed !== undefined) D.header.elapsed = d.elapsed; schedule(); });
+  es.addEventListener('reset', () => { es.close(); location.reload(); });
+}
+
+let initial = null;
+try { initial = JSON.parse($('run-data').textContent); } catch (e) { initial = null; }
+if (initial) load(initial); else render();
+})();
+</script>
+</body>
+</html>

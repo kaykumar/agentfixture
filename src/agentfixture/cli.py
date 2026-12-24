@@ -28,7 +28,14 @@ def cmd_demo(args: argparse.Namespace) -> int:
         print("\n".join(f"  {line}" for line in POLICY.splitlines()[1:]))
         print()
         print(_style("What happened:", BOLD))
-    run = run_demo(seed=args.seed, verbose=not args.quiet)
+    studio = None
+    if args.studio:
+        from .studio.demo import run_demo_live
+
+        run, studio = run_demo_live(seed=args.seed, port=args.port, open_browser=not args.no_open, pace=args.pace,
+                                    say=None if args.quiet else print)
+    else:
+        run = run_demo(seed=args.seed, verbose=not args.quiet)
     report = run.report()
     print()
     if not args.quiet:
@@ -46,6 +53,46 @@ def cmd_demo(args: argparse.Namespace) -> int:
         print()
         print(_style("One check failed on purpose: the agent waited for finance before writing to Dana,", DIM))
         print(_style("so she didn't hear back within 15 minutes. That's the kind of thing agentfixture is for.", DIM))
+    if studio is not None:
+        print(f"\nEnv Studio is showing the run at {studio.url}")
+        _serve(studio, args.serve_for)
+    return 0
+
+
+def _serve(studio: Any, seconds: float | None) -> None:
+    """Keep serving until Ctrl-C (or for ``seconds``), then stop the server."""
+    if seconds is None:
+        print("Press Ctrl-C to stop.")
+    try:
+        studio.wait(seconds)
+    except KeyboardInterrupt:
+        print()
+    finally:
+        studio.close()
+
+
+def cmd_studio(args: argparse.Namespace) -> int:
+    import webbrowser
+
+    from .studio import Studio, write_html
+
+    path = Path(args.path)
+    if not path.is_file():
+        print(f"error: no such file: {path}", file=sys.stderr)
+        return 2
+    try:
+        if args.out:
+            out = write_html(path, args.out)
+            print(f"Wrote {out}. Open it in any browser; it works offline.")
+            return 0
+        studio = Studio.replay(path, port=args.port)
+    except (ValueError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"Env Studio is replaying {path.name} at {studio.url}")
+    if not args.no_open:
+        webbrowser.open(studio.url)
+    _serve(studio, args.serve_for)
     return 0
 
 
@@ -122,7 +169,23 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--seed", type=int, default=7)
     d.add_argument("--save", metavar="PATH", help="write the run as JSON Lines")
     d.add_argument("--quiet", action="store_true", help="print only the report")
+    d.add_argument("--studio", action="store_true", help="watch the run live in Env Studio, in your browser")
+    d.add_argument("--port", type=int, default=0, help="Studio port (default: any free port)")
+    d.add_argument("--no-open", action="store_true", help="don't open a browser; just print Studio's address")
+    d.add_argument("--pace", type=float, metavar="SECONDS",
+                   help="real seconds between actions while a Studio page is open (default 0.35)")
+    d.add_argument("--serve-for", type=float, metavar="SECONDS",
+                   help="stop serving Studio after this many seconds (default: until Ctrl-C)")
     d.set_defaults(fn=cmd_demo)
+
+    st = sub.add_parser("studio", help="replay a saved run in Env Studio, in your browser")
+    st.add_argument("path", help="a run saved as JSON Lines (run.save(path) or demo --save PATH)")
+    st.add_argument("--port", type=int, default=0, help="port to serve on (default: any free port)")
+    st.add_argument("--no-open", action="store_true", help="don't open a browser; just print the address")
+    st.add_argument("--out", metavar="FILE.html", help="write one self-contained HTML file instead of serving")
+    st.add_argument("--serve-for", type=float, metavar="SECONDS",
+                    help="stop serving after this many seconds (default: until Ctrl-C)")
+    st.set_defaults(fn=cmd_studio)
 
     c = sub.add_parser("components", help="list installed components, including community ones")
     c.set_defaults(fn=cmd_components)
