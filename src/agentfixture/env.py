@@ -82,6 +82,8 @@ class EnvBuilder:
         self._tick = 2.0
         self._start = datetime(2026, 1, 5, 9, 0, tzinfo=timezone.utc)
         self._agent = Person("agent", "Agent", "AI agent under test", "agent@example.test", "agent")
+        self._policy: Any = None
+        self._source: dict[str, Any] | None = None  # set by Env.from_config: {"config": path, "profile": name}
 
     def with_(self, *components: Component) -> "EnvBuilder":
         """Add components (virtual services) to the environment."""
@@ -125,6 +127,11 @@ class EnvBuilder:
         self._start = when
         return self
 
+    def policy(self, policy: Any) -> "EnvBuilder":
+        """Rules checked before every agent tool call: ``.policy(Policy().read_only("crm").deny("bank_*"))``."""
+        self._policy = policy
+        return self
+
     def build(self) -> "Env":
         return Env(self)
 
@@ -142,6 +149,8 @@ class Env:
         self.tick = b._tick
         self.start = b._start
         self.agent = b._agent
+        self.policy = b._policy
+        self.source = b._source
         names = [c.name for c in self.components]
         dupes = {n for n in names if names.count(n) > 1}
         if dupes:
@@ -154,6 +163,16 @@ class Env:
     @staticmethod
     def builder(name: str = "env") -> EnvBuilder:
         return EnvBuilder(name)
+
+    @staticmethod
+    def from_config(source: Any, profile: str | None = None) -> "Env":
+        """Build from ``agentfixture.yaml`` (or ``.json``, or a dict) for one profile.
+
+        ``profile`` defaults to ``$AGENTFIXTURE_PROFILE``, else ``"test"``. See ``docs/PROFILES.md``.
+        """
+        from .profiles import build_env
+
+        return build_env(source, profile)
 
     def run(self, seed: int = 0) -> "Run":
         return Run(self, seed)
@@ -185,6 +204,11 @@ class Run:
         self._started = False
         self._index: dict[str, tuple[str, str]] = {}
         self.listeners: list[Callable[[Action], None]] = []  # called with every new action (Env Studio live view)
+        self._index_tools()
+
+    def _index_tools(self) -> None:
+        # Called again after provisioning: remote components only know their tools once connected.
+        self._index = {}
         for c in self.components.values():
             for t in c.tool_names():
                 exposed = f"{c.name}_{t}"
@@ -212,6 +236,7 @@ class Run:
         try:
             for c in self.components.values():
                 c.provision(self)
+            self._index_tools()
             self._s0 = {name: c.snapshot() for name, c in self.components.items()}
             self.record("world", "run_started", {"env": self.env.name, "seed": self.seed}, actor="system")
             for h in self.humans.values():
@@ -284,6 +309,8 @@ class Run:
             self.record("world", name, dict(args or {}), error=f"{err.code}: {err.message}")
             raise err
         comp, tool = self._index[name]
+        if self.env.policy is not None:
+            self.env.policy.check(self, comp, tool, args)  # raises ToolError("blocked_by_policy") and logs it
         return self.components[comp].call(tool, args, actor="agent")
 
     def handle(self, name: str, args: dict[str, Any] | None = None) -> ToolResult:
@@ -398,6 +425,20 @@ class Run:
             out.update(c.environ())
         return out
 
+    def mcp_servers(self, target: str | None = None, *, proxy: bool = False) -> list[dict[str, Any]]:
+        """How an agent should connect to this environment over MCP: a list of
+        ``{name, mode, components, type, command, args[, env]}`` or ``{..., type: "http", url[, headers]}``.
+
+        Sandbox and real components point at their own MCP servers. Virtual components share one entry
+        that starts ``agentfixture mcp`` in a new process (``--config``/``--profile`` if the env came from a
+        config file, else ``target="module:attr"``); that process has its own run and log. With
+        ``proxy=True`` everything goes through that one ``agentfixture mcp`` server, so the policy applies.
+        ``profiles.mcp_config(run.mcp_servers())`` gives the ``mcpServers`` mapping agent SDKs take.
+        """
+        from .profiles import mcp_servers
+
+        return mcp_servers(self, target, proxy=proxy)
+
     def find_component(self, kind: str) -> Component:
         for c in self.components.values():
             if c.kind == kind:
@@ -478,6 +519,7 @@ class Run:
             actions=list(self.log),
             findings=list(self.findings),
             people={h: p.name for h, p in self.people.items()},
+            modes={n: getattr(c, "mode", "sim") for n, c in self.components.items()},
         )
 
     def save(self, path: str | Path) -> Path:

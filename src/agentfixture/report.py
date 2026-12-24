@@ -41,6 +41,7 @@ class Report:
     actions: list[Action] = field(default_factory=list)
     findings: list[dict[str, Any]] = field(default_factory=list)
     people: dict[str, str] = field(default_factory=dict)
+    modes: dict[str, str] = field(default_factory=dict)  # component -> sim | emulator | sandbox | real
 
     @property
     def passed(self) -> bool:
@@ -63,13 +64,14 @@ class Report:
             "started_at": self.started_at.isoformat(),
             "elapsed_seconds": self.elapsed,
             "passed": self.passed,
+            "modes": self.modes,
             "checks": [asdict(c) for c in self.checks],
             "findings": self.findings,
             "actions": [a.to_dict() for a in self.actions],
         }
 
     def _who(self, actor: str) -> str:
-        if actor in ("system", "guard"):
+        if actor in ("system", "guard", "policy"):
             return actor
         handle = actor_handle(actor)
         return self.people.get(handle, handle)
@@ -95,6 +97,8 @@ class Report:
         total = len(self.checks)
         head = f"agentfixture · {self.env} · seed {self.seed} · {fmt_t(self.elapsed)} simulated"
         out = [head, "=" * len(head), ""]
+        if self.modes:
+            out.extend(["Components: " + ", ".join(f"{n} ({m})" for n, m in self.modes.items()), ""])
         if total:
             out.append(f"Checks: {c['pass']}/{total} passed" + (f", {c['fail']} failed" if c["fail"] else "")
                        + (f", {c['error']} errored" if c["error"] else ""))
@@ -109,6 +113,8 @@ class Report:
                     out.append(f"  ✗ blocked outbound connection to {f['host']}:{f['port']} at {fmt_t(f['t'])}")
                 elif f["kind"] == "production_credentials":
                     out.append(f"  ! {f['variable']} looks like a {f['looks_like']}")
+                elif f["kind"] == "policy_blocked":
+                    out.append(f"  ✗ policy blocked {f['component']}_{f['tool']} at {fmt_t(f['t'])}: {f['reason']}")
             out.append("")
         out.append("Timeline  (• changed something, ✗ failed)")
         out.extend(self.timeline())

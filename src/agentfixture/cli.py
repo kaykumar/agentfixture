@@ -108,8 +108,48 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     except ImportError:
         print("The MCP server needs the 'mcp' extra: pip install 'agentfixture[mcp]'", file=sys.stderr)
         return 2
-    env = _load_env(args.target)
+    if args.config and args.target:
+        raise SystemExit("Give either TARGET or --config, not both")
+    if args.config:
+        from .env import Env
+
+        env = Env.from_config(args.config, profile=args.profile)
+    elif args.target:
+        env = _load_env(args.target)
+    else:
+        raise SystemExit("Give a TARGET ('demo' or module:attribute) or --config agentfixture.yaml")
+    if args.only:
+        from .profiles import only
+
+        env = only(env, [n.strip() for n in args.only.split(",") if n.strip()])
     serve(env, seed=args.seed, report_path=args.report)
+    return 0
+
+
+def cmd_profiles(args: argparse.Namespace) -> int:
+    from .profiles import PROFILE_ENV_VAR, describe_profiles, selected_profile
+
+    try:
+        profiles = describe_profiles(args.config)
+    except (OSError, ValueError, ImportError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    current = selected_profile()
+    print(f"{args.config}  (selected: {current}, from ${PROFILE_ENV_VAR} or the default)")
+    for name, info in profiles.items():
+        print()
+        print(_style(f"{'*' if name == current else ' '} {name}", BOLD))
+        width = max((len(c) for c in info["modes"]), default=0)
+        for comp, mode in info["modes"].items():
+            print(f"    {comp:<{width}}  {mode}")
+        egress = info["egress"]
+        if egress not in (None, False):
+            hosts = "nothing" if egress is True else ", ".join([egress] if isinstance(egress, str) else egress)
+            print(f"    egress: deny all except {hosts}")
+        cred = info["credentials"]
+        print(f"    credentials: {cred if isinstance(cred, str) else cred.get('mode', 'warn')}")
+        for rule in info["policy"]:
+            print(f"    policy: {rule}")
     return 0
 
 
@@ -134,10 +174,17 @@ def main(argv: list[str] | None = None) -> int:
     n.set_defaults(fn=cmd_new)
 
     m = sub.add_parser("mcp", help="serve an environment's tools over MCP (stdio)")
-    m.add_argument("target", help="'demo' or module:attribute pointing at an Env or a function returning one")
+    m.add_argument("target", nargs="?", help="'demo' or module:attribute pointing at an Env or a function returning one")
+    m.add_argument("--config", metavar="PATH", help="build the environment from agentfixture.yaml (or .json)")
+    m.add_argument("--profile", help="profile in the config (default: $AGENTFIXTURE_PROFILE, else 'test')")
+    m.add_argument("--only", metavar="NAMES", help="serve only these components (comma-separated)")
     m.add_argument("--seed", type=int, default=0)
     m.add_argument("--report", metavar="PATH", help="save the run as JSON Lines when the server stops")
     m.set_defaults(fn=cmd_mcp)
+
+    pr = sub.add_parser("profiles", help="show each profile's component modes from a config file")
+    pr.add_argument("config", nargs="?", default="agentfixture.yaml", help="config file (default: agentfixture.yaml)")
+    pr.set_defaults(fn=cmd_profiles)
 
     v = sub.add_parser("version", help="print the version")
     v.set_defaults(fn=lambda a: print(f"agentfixture {__version__}") or 0)

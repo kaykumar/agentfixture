@@ -1,0 +1,66 @@
+# agentfixture.yaml: one world, switched between virtual, sandbox and real services by profile.
+#
+#   env = Env.from_config("agentfixture.yaml")        # profile from $AGENTFIXTURE_PROFILE, else "test"
+#   AGENTFIXTURE_PROFILE=staging pytest evals/
+#   agentfixture profiles agentfixture.yaml           # show what each profile runs
+#
+# Reading .yaml needs `pip install "agentfixture[yaml]"`. The format is described in docs/PROFILES.md.
+
+name: support
+
+components:
+  # name: {component: <installed component>, options: {constructor arguments}}
+  teams:
+    component: teams
+    options:
+      teams: {Support: [general, refunds], Finance: [approvals]}
+  email:
+    component: email
+    options: {address: support@acme.test}
+  orders:
+    component: sql
+    options:
+      schema: "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT, total REAL, charge_id TEXT)"
+      seed_sql: "INSERT INTO orders VALUES (1042, 'Dana Whitfield', 900.0, 'ch_77')"
+  payments:
+    component: payments
+    options:
+      charges: [{id: ch_77, customer: cus_1042, amount: "900.00"}]
+    # How to reach the vendor's own MCP server in sandbox and real mode. Replace these with your
+    # vendor's documented MCP command or URL. ${VAR} is read from your environment when the run starts.
+    sandbox:
+      command: [npx, -y, "@your-vendor/payments-mcp"]
+      env: {PAYMENTS_API_KEY: "${PAYMENTS_TEST_KEY}"}
+    real:
+      command: [npx, -y, "@your-vendor/payments-mcp"]
+      env: {PAYMENTS_API_KEY: "${PAYMENTS_LIVE_KEY}"}
+      tools:
+        create_refund: {mutating: true, risk: money}   # overrides what the server's annotations say
+  bank:
+    component: bank
+    options:
+      accounts: [{id: OPS, name: Operating, balance: "50000"}]
+      transfer_limit: 10000
+
+# Settings for every profile; a profile can override any of them.
+egress: [api.anthropic.com]   # block outbound traffic except the model API (remote MCP URLs are allowed automatically)
+credentials: error            # refuse to start if production-looking keys are in the environment
+
+profiles:
+  test:                       # CI and evals: everything virtual
+    default: sim
+
+  staging:                    # the vendor's test environment for payments, the rest virtual
+    default: sim
+    payments: sandbox
+
+  prod:                       # guarded real mode: real payments, checked by a policy on every call
+    default: sim
+    payments: real
+    policy:
+      read_only: [orders]
+      deny: ["bank_*"]
+      require_approval:
+        - {risk: money, over: 100, approver: console}
+      rate_limit:
+        - {tool: teams_post_message, per_minute: 5}
