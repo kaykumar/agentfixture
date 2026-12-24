@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -113,6 +114,75 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_component(target: str) -> Any:
+    """``module:attr`` (a component, or a class or function returning one) or an installed component's name."""
+    from .sdk.component import Component
+
+    if ":" in target:
+        module_name, attr = target.split(":", 1)
+        sys.path.insert(0, str(Path.cwd()))
+        obj = getattr(importlib.import_module(module_name), attr)
+    else:
+        from .registry import get
+
+        try:
+            obj = get(target)
+        except LookupError as e:
+            raise SystemExit(f"{e} TARGET can also be module:attribute, e.g. myproject.flavours:crm")
+    if callable(obj) and not isinstance(obj, Component):
+        obj = obj()
+    if not isinstance(obj, Component):
+        raise SystemExit(f"{target} is not an agentfixture component (got {type(obj).__name__})")
+    return obj
+
+
+def cmd_capture(args: argparse.Namespace) -> int:
+    from .parity import CaptureError, MCPNotInstalled, capture_tools
+
+    try:
+        data = capture_tools(args.command, url=args.url)
+    except MCPNotInstalled as e:
+        print(e, file=sys.stderr)
+        return 2
+    except CaptureError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if args.output in (None, "-"):
+        sys.stdout.write(text)
+    else:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"Saved {len(data['tools'])} tools to {args.output}", file=sys.stderr)
+    return 0
+
+
+def cmd_parity(args: argparse.Namespace) -> int:
+    from .parity import CaptureError, MCPNotInstalled, capture_tools, compare
+
+    component = _load_component(args.target)
+    if args.against:
+        reference: Any = args.against
+        label = args.against
+    else:
+        try:
+            reference = capture_tools(args.against_command, url=args.against_url)
+        except MCPNotInstalled as e:
+            print(e, file=sys.stderr)
+            return 2
+        except CaptureError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        label = "the live server"
+    try:
+        report = compare(component, reference, prefix=f"{component.name}_" if args.exposed else "",
+                         reference_name=label)
+    except (OSError, ValueError) as e:
+        print(f"error: can't read the reference: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(report.to_dict(), indent=2) if args.json else report)
+    return 0 if report.ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="agentfixture", description="Virtual worlds for AI agents.")
     p.add_argument("--version", action="version", version=f"agentfixture {__version__}")
@@ -138,6 +208,24 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--seed", type=int, default=0)
     m.add_argument("--report", metavar="PATH", help="save the run as JSON Lines when the server stops")
     m.set_defaults(fn=cmd_mcp)
+
+    cap = sub.add_parser("capture", help="save an MCP server's tools/list as JSON (for flavours and parity)")
+    src = cap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--command", help="command that starts the MCP server over stdio, in quotes")
+    src.add_argument("--url", help="URL of an MCP server over streamable HTTP")
+    cap.add_argument("-o", "--output", help="file to write (default: print to stdout)")
+    cap.set_defaults(fn=cmd_capture)
+
+    par = sub.add_parser("parity", help="compare a component's tools with a captured or live MCP server")
+    par.add_argument("target", help="module:attribute pointing at a component (or a class or function returning one), or an installed component's name")
+    ref = par.add_mutually_exclusive_group(required=True)
+    ref.add_argument("--against", metavar="TOOLS_JSON", help="a saved tools/list (from `agentfixture capture`)")
+    ref.add_argument("--against-command", metavar="CMD", help="start this MCP server over stdio and compare live")
+    ref.add_argument("--against-url", metavar="URL", help="compare live with an MCP server over streamable HTTP")
+    par.add_argument("--exposed", action="store_true",
+                     help="compare names as the run exposes them (<component>_<tool>)")
+    par.add_argument("--json", action="store_true", help="print the result as JSON")
+    par.set_defaults(fn=cmd_parity)
 
     v = sub.add_parser("version", help="print the version")
     v.set_defaults(fn=lambda a: print(f"agentfixture {__version__}") or 0)

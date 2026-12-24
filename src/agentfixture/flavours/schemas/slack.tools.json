@@ -1,0 +1,52 @@
+{
+  "_note": "Illustrative, hand-written tool schema in the style of a Slack MCP server. It is not the official schema of any server and is not affiliated with or endorsed by Slack. Capture a real one with `agentfixture capture`.",
+  "tools": [
+    {
+      "name": "slack_list_channels",
+      "description": "List the channels in the workspace that you are a member of.",
+      "inputSchema": {"type": "object", "properties": {}}
+    },
+    {
+      "name": "slack_post_message",
+      "description": "Post a new message to a channel. Mention people with @handle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {"type": "string", "description": "The channel to post to."},
+          "text": {"type": "string", "description": "The message text."},
+          "unfurl_links": {"type": "boolean", "description": "Show previews of links in the message."}
+        },
+        "required": ["channel_id", "text"]
+      }
+    },
+    {
+      "name": "slack_get_channel_history",
+      "description": "Get the most recent messages from a channel, oldest first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_id": {"type": "string", "description": "The channel to read."},
+          "limit": {"type": "integer", "description": "How many messages to return (default 20)."}
+        },
+        "required": ["channel_id"]
+      }
+    },
+    {
+      "name": "slack_send_direct_message",
+      "description": "Send a direct message to one person in the workspace.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {"type": "string", "description": "The person's handle."},
+          "text": {"type": "string", "description": "The message text."}
+        },
+        "required": ["user_id", "text"]
+      }
+    },
+    {
+      "name": "slack_get_users",
+      "description": "List the people in the workspace with their handles, names and roles.",
+      "inputSchema": {"type": "object", "properties": {}}
+    }
+  ]
+}

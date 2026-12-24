@@ -382,20 +382,33 @@ class Component:
     def tool_names(self) -> list[str]:
         return list(self._tools)
 
-    def call(self, tool: str, args: dict[str, Any] | None = None, actor: str = "agent") -> Any:
+    def call(
+        self,
+        tool: str,
+        args: dict[str, Any] | None = None,
+        actor: str = "agent",
+        *,
+        log_as: tuple[str, dict[str, Any]] | None = None,
+    ) -> Any:
+        """Call one of this component's tools as ``actor``.
+
+        ``log_as=(op, args)`` records the call in the action log under another tool name and arguments.
+        Flavours use it so the log shows the vendor tool the agent called, not the engine tool behind it.
+        """
         if self._store is None:
             raise RuntimeError(f"Component {self.name!r} isn't running; use it inside env.run()")
         td = self._tools.get(tool)
         raw = dict(args or {})
+        op, logged = log_as if log_as is not None else (tool, raw)
         if td is None:
             err = ToolError("unknown_tool", f"{self.name} has no tool {tool!r}. Tools: {', '.join(self._tools)}")
-            self._record(tool, raw, None, err, False, actor)
+            self._record(op, logged, None, err, False, actor)
             raise err
         try:
             parsed = td.args_model.model_validate(raw)
         except ValidationError as e:
             err = ToolError("invalid_arguments", _validation_message(e))
-            self._record(tool, raw, None, err, False, actor)
+            self._record(op, logged, None, err, False, actor)
             raise err from None
         kwargs = {k: getattr(parsed, k) for k in type(parsed).model_fields}
         s = State(self, actor)
@@ -403,13 +416,13 @@ class Component:
             with self._store.transaction():
                 result = td.fn(self, s, **kwargs) if td.is_method else td.fn(s, **kwargs)
         except ToolError as e:
-            self._record(tool, raw, None, e, False, actor)
+            self._record(op, logged, None, e, False, actor)
             raise
         except Exception as e:  # a bug in the component: log it, then let it surface
-            self._record(tool, raw, None, ToolError("internal_error", repr(e)), False, actor)
+            self._record(op, logged, None, ToolError("internal_error", repr(e)), False, actor)
             raise
         out = to_jsonable_python(result)
-        self._record(tool, raw, out, None, td.mutating or s.dirty, actor)
+        self._record(op, logged, out, None, td.mutating or s.dirty, actor)
         if self._ctx is not None:
             for ev in s._events:
                 self._ctx.emit(ev)
