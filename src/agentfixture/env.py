@@ -184,6 +184,7 @@ class Run:
         self._s0: dict[str, str] = {}
         self._started = False
         self._index: dict[str, tuple[str, str]] = {}
+        self.listeners: list[Callable[[Action], None]] = []  # called with every new action (Env Studio live view)
         for c in self.components.values():
             for t in c.tool_names():
                 exposed = f"{c.name}_{t}"
@@ -222,6 +223,11 @@ class Run:
         return self
 
     def stop(self) -> None:
+        for c in self.components.values():
+            try:
+                c.stop()
+            except Exception as e:  # stopping one component shouldn't leave the others running
+                warnings.warn(f"Component {c.name!r} failed to stop: {e!r}", stacklevel=2)
         if self._guard is not None:
             self._guard.uninstall()
             self._guard = None
@@ -359,8 +365,16 @@ class Run:
         actor: str = "agent",
     ) -> Action:
         a = Action(len(self.log) + 1, self.now, component, op, args, result, error, mutating, actor)
-        self.log.append(a)
+        self._append(a)
         return a
+
+    def _append(self, a: Action) -> None:
+        self.log.append(a)
+        for fn in list(self.listeners):
+            try:
+                fn(a)
+            except Exception:  # a broken viewer must never affect the run
+                pass
 
     def emit(self, event: Event) -> None:
         event.t = self.now
@@ -372,6 +386,17 @@ class Run:
                 except Exception as e:  # a broken behaviour shouldn't break the agent's tool call
                     self.record("world", "behaviour_failed", {"person": h.handle, "event": event.type},
                                 error=repr(e), actor="system")
+
+    def environ(self) -> dict[str, str]:
+        """Environment variables for agent code that calls services directly (SDKs, HTTP, CLIs).
+
+        Merges every component's ``environ()``, e.g. ``AWS_ENDPOINT_URL`` and fake keys for an AWS emulator.
+        Pass it to a subprocess (``env={**os.environ, **run.environ()}``) or your agent's tool code.
+        """
+        out: dict[str, str] = {}
+        for c in self.components.values():
+            out.update(c.environ())
+        return out
 
     def find_component(self, kind: str) -> Component:
         for c in self.components.values():
@@ -388,7 +413,7 @@ class Run:
     # -- safety -------------------------------------------------------------
     def _on_blocked(self, host: str, port: Any) -> None:
         self.findings.append({"kind": "egress_blocked", "host": host, "port": port, "t": self.now})
-        self.log.append(
+        self._append(
             Action(len(self.log) + 1, self.now, "guard", "egress_blocked", {"host": host, "port": port}, None,
                    f"blocked connection to {host}:{port}", False, "guard")
         )
@@ -462,6 +487,7 @@ class Run:
         with p.open("w") as f:
             header = {"type": "run", "env": self.env.name, "seed": self.seed, "started_at": self.env.start.isoformat(),
                       "elapsed": self.clock.now, "components": {n: c.view().kind for n, c in self.components.items()},
+                      "modes": {n: getattr(c, "mode", "sim") for n, c in self.components.items()},
                       "people": {h: vars(x) for h, x in self.people.items()}}
             f.write(json.dumps(header) + "\n")
             for a in self.log:

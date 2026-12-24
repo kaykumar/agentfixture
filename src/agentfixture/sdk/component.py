@@ -268,6 +268,7 @@ class Component:
     resources: list[type[Resource]] = []
     view_kind: str = "table"
     examples: list[tuple[str, dict[str, Any]]] = []
+    mode: str = "sim"  # "sim" (virtual), "emulator" (wraps a local emulator), "sandbox" or "real"
 
     def __init__(
         self,
@@ -360,6 +361,16 @@ class Component:
             if table in (cls.table_name(), cls.__name__):
                 return cls
         raise KeyError(f"Component {self.name!r} has no resource table {table!r}")
+
+    def environ(self) -> dict[str, str]:
+        """Environment variables agent code should use to reach this component (base URLs, fake tokens).
+
+        Emulator adapters return things like ``AWS_ENDPOINT_URL``; ``run.environ()`` merges every component's.
+        """
+        return {}
+
+    def stop(self) -> None:
+        """Release external resources (servers, containers) when the run stops. State stays readable."""
 
     def teardown(self) -> None:
         if self._store:
