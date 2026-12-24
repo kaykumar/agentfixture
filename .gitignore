@@ -17,3 +17,7 @@ htmlcov/
 .env.*
 .DS_Store
 .claude/settings.local.json
+
+# Claude Code agent worktrees and local settings
+.claude/worktrees/
+.claude/settings.local.json
