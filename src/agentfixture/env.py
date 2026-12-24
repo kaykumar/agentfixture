@@ -174,6 +174,13 @@ class Env:
 
         return build_env(source, profile)
 
+    @staticmethod
+    def from_scenario(path: str | Path, **kw: Any) -> "Env":
+        """Build an environment from a scenario file (YAML or JSON); its runs carry the scenario's events and checks."""
+        from .scenario import load_scenario
+
+        return load_scenario(path).build(**kw)
+
     def run(self, seed: int = 0) -> "Run":
         return Run(self, seed)
 
