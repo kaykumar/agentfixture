@@ -1,0 +1,208 @@
+"""Start and stop the emulators that adapters wrap: Docker containers or local processes.
+
+Kept dependency-free on purpose: Docker is driven through its CLI, so adapters work wherever
+``docker`` is on the PATH and the daemon is running, and nothing extra is installed.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import subprocess
+import time
+import uuid
+from typing import Callable, Mapping, Sequence
+
+
+class ServiceError(RuntimeError):
+    """An emulator could not be started (Docker missing, image failed, port never opened...)."""
+
+
+def free_port() -> int:
+    """A TCP port on 127.0.0.1 that is free right now."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def wait_for_port(port: int, host: str = "127.0.0.1", timeout: float = 30.0,
+                  alive: Callable[[], bool] | None = None) -> None:
+    """Block until something accepts connections on ``host:port``. ``alive`` lets callers stop early if the
+    process died."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if alive is not None and not alive():
+            raise ServiceError(f"The emulator exited before port {port} opened")
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise ServiceError(f"Nothing listened on {host}:{port} within {timeout:.0f}s")
+
+
+def docker_available() -> bool:
+    """True if the docker CLI is installed and its daemon answers."""
+    if shutil.which("docker") is None:
+        return False
+    try:
+        r = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+class Service:
+    """Something an adapter starts and stops. ``ports`` maps names to host ports once started."""
+
+    ports: dict[str, int]
+
+    def start(self) -> "Service":  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def stop(self) -> None:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    @property
+    def running(self) -> bool:  # pragma: no cover - interface
+        raise NotImplementedError
+
+    def __enter__(self) -> "Service":
+        return self.start()
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+
+class Process(Service):
+    """A local emulator process, e.g. ``moto_server`` or ``azurite``.
+
+    ``argv`` may contain ``{port}`` / ``{<name>}`` placeholders, filled with free ports picked for ``ports``.
+    """
+
+    def __init__(self, argv: Sequence[str], ports: Sequence[str] = ("port",), *, env: Mapping[str, str] | None = None,
+                 wait: str | None = "port", timeout: float = 30.0, cwd: str | None = None):
+        self.argv = list(argv)
+        self.port_names = list(ports)
+        self.env = dict(env or {})
+        self.wait = wait
+        self.timeout = timeout
+        self.cwd = cwd
+        self.ports: dict[str, int] = {}
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    def start(self) -> "Process":
+        if self._proc is not None:
+            return self
+        self.ports = {n: free_port() for n in self.port_names}
+        argv = [a.format(**self.ports) for a in self.argv]
+        try:
+            self._proc = subprocess.Popen(argv, env={**os.environ, **self.env}, cwd=self.cwd,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        except OSError as e:
+            raise ServiceError(f"Couldn't start {argv[0]!r}: {e}") from e
+        if self.wait:
+            try:
+                wait_for_port(self.ports[self.wait], timeout=self.timeout, alive=lambda: self.running)
+            except ServiceError as e:
+                err = self._stderr()
+                self.stop()
+                raise ServiceError(f"{e}. {argv[0]} said: {err}" if err else str(e)) from None
+        return self
+
+    def _stderr(self) -> str:
+        if self._proc is None or self._proc.poll() is None or self._proc.stderr is None:
+            return ""
+        return self._proc.stderr.read().decode(errors="replace").strip()[-500:]
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def stop(self) -> None:
+        if self._proc is None:
+            return
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        if self._proc.stderr is not None:
+            self._proc.stderr.close()
+        self._proc = None
+
+
+class Container(Service):
+    """A Docker container, removed when stopped. Ports are published on 127.0.0.1 only.
+
+    ``ports`` maps names to container ports: ``{"pg": 5432}``. Host ports are picked at start.
+    """
+
+    def __init__(self, image: str, ports: Mapping[str, int], *, env: Mapping[str, str] | None = None,
+                 command: Sequence[str] = (), wait: str | None = None, timeout: float = 60.0,
+                 ready: Callable[["Container"], bool] | None = None, docker: str = "docker"):
+        self.image = image
+        self.container_ports = dict(ports)
+        self.env = dict(env or {})
+        self.command = list(command)
+        self.wait = wait if wait is not None else next(iter(self.container_ports), None)
+        self.timeout = timeout
+        self.ready = ready
+        self.docker = docker
+        self.name = f"agentfixture-{uuid.uuid4().hex[:10]}"
+        self.ports: dict[str, int] = {}
+        self._id: str | None = None
+
+    def _cli(self, *args: str, timeout: float = 120) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run([self.docker, *args], capture_output=True, text=True, timeout=timeout)
+        except FileNotFoundError:
+            raise ServiceError("Docker isn't installed (no 'docker' on PATH). Install Docker or use the sim component.") from None
+        except subprocess.TimeoutExpired:
+            raise ServiceError(f"docker {args[0]} timed out") from None
+
+    def start(self) -> "Container":
+        if self._id is not None:
+            return self
+        self.ports = {n: free_port() for n in self.container_ports}
+        args = ["run", "-d", "--rm", "--name", self.name, "--label", "agentfixture=1"]
+        for n, cp in self.container_ports.items():
+            args += ["-p", f"127.0.0.1:{self.ports[n]}:{cp}"]
+        for k, v in self.env.items():
+            args += ["-e", f"{k}={v}"]
+        r = self._cli(*args, self.image, *self.command, timeout=600)
+        if r.returncode != 0:
+            raise ServiceError(f"docker run {self.image} failed: {r.stderr.strip()[-500:]}")
+        self._id = r.stdout.strip()
+        try:
+            if self.wait:
+                wait_for_port(self.ports[self.wait], timeout=self.timeout)
+            if self.ready is not None:
+                deadline = time.monotonic() + self.timeout
+                while not self.ready(self):
+                    if time.monotonic() > deadline:
+                        raise ServiceError(f"{self.image} didn't become ready within {self.timeout:.0f}s")
+                    time.sleep(0.25)
+        except BaseException:
+            self.stop()
+            raise
+        return self
+
+    def exec(self, *cmd: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
+        """Run a command inside the container."""
+        if self._id is None:
+            raise ServiceError("The container isn't running")
+        return self._cli("exec", self.name, *cmd, timeout=timeout)
+
+    @property
+    def running(self) -> bool:
+        return self._id is not None
+
+    def stop(self) -> None:
+        if self._id is None:
+            return
+        self._cli("rm", "-f", self.name, timeout=60)
+        self._id = None
