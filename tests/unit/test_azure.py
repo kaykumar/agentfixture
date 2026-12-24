@@ -291,6 +291,14 @@ def _main(argv: list[str]) -> None:  # pragma: no cover - runs in a subprocess
 
 
 if __name__ == "__main__":  # pragma: no cover
+    import http.server as _hs
+    import socketserver as _ss
+
+    def _bind_without_dns(self):  # skip HTTPServer's reverse DNS lookup, slow on macOS CI (see conftest.py)
+        _ss.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+    _hs.HTTPServer.server_bind = _bind_without_dns
     try:
         import agentfixture  # noqa: F401
     except ImportError:

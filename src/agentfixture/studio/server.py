@@ -16,6 +16,7 @@ import json
 import threading
 import time
 from http import HTTPStatus
+import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -170,6 +171,12 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = False  # so close() can wait for every handler to finish
     block_on_close = True
     studio: Studio
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind does a reverse DNS lookup (socket.getfqdn), which can stall for many seconds on
+        # some Macs. Studio only ever serves 127.0.0.1, so skip it.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
 class Studio:

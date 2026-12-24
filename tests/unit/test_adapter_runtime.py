@@ -1,5 +1,6 @@
 """The emulator runtime: local processes for real, Docker through a stand-in CLI script."""
 
+import pathlib
 import os
 import stat
 import sys
@@ -9,9 +10,11 @@ import pytest
 
 from agentfixture.adapters import Container, Process, ServiceError, docker_available, free_port, wait_for_port
 
+LISTEN = str(pathlib.Path(__file__).resolve().parents[1] / "listen_http.py")  # a small HTTP server; see tests/listen_http.py
+
 
 def test_process_starts_waits_and_stops():
-    p = Process([sys.executable, "-m", "http.server", "{port}", "--bind", "127.0.0.1"])
+    p = Process([sys.executable, LISTEN, "{port}"])
     with p:
         assert p.running and p.ports["port"] > 0
         wait_for_port(p.ports["port"], timeout=5)
@@ -53,7 +56,7 @@ def fake_docker(tmp_path):
             if "fail/image" in args:
                 sys.stderr.write("pull access denied"); sys.exit(1)
             hp = int(args[args.index("-p") + 1].split(":")[1])
-            p = subprocess.Popen([{sys.executable!r}, "-m", "http.server", str(hp), "--bind", "127.0.0.1"],
+            p = subprocess.Popen([{sys.executable!r}, {LISTEN!r}, str(hp)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             open({str(tmp_path / "pids")!r}, "a").write(str(p.pid) + "\\n")
             print("cid123")

@@ -16,6 +16,7 @@ import glob
 import hashlib
 import json
 import os
+import pathlib
 import shutil
 import signal
 import socketserver
@@ -32,6 +33,8 @@ from email.parser import BytesParser
 from email.utils import getaddresses
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+LISTEN = str(pathlib.Path(__file__).resolve().parents[1] / "listen_http.py")  # a small HTTP server; see tests/listen_http.py
 
 HERE = Path(__file__).resolve()
 
@@ -134,7 +137,7 @@ def docker_main(args: list[str], root: str, log: str) -> int:
         argv = [*fake_cmd("backlot"), "container", str(ports[8000]), json.dumps(command)]
         stop_sig = signal.SIGTERM
     else:
-        argv = [sys.executable, "-m", "http.server", str(next(iter(ports.values()))), "--bind", "127.0.0.1"]
+        argv = [sys.executable, LISTEN, str(next(iter(ports.values())))]
         stop_sig = signal.SIGTERM
     p = subprocess.Popen(argv, env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)
@@ -455,5 +458,13 @@ def backlot_main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    import http.server as _hs
+    import socketserver as _ss
+
+    def _bind_without_dns(self):  # skip HTTPServer's reverse DNS lookup, slow on macOS CI (see conftest.py)
+        _ss.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+    _hs.HTTPServer.server_bind = _bind_without_dns
     kind, rest = sys.argv[1], sys.argv[2:]
     sys.exit(mailpit_main(rest) if kind == "mailpit" else backlot_main(rest))

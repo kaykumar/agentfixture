@@ -10,6 +10,7 @@ import base64
 import copy
 import json
 import os
+import pathlib
 import re
 import stat
 import sys
@@ -18,6 +19,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
+
+LISTEN = str(pathlib.Path(__file__).resolve().parents[1] / "listen_http.py")  # a small HTTP server; see tests/listen_http.py
 
 PAGE = 2  # small pages, so the adapter's paging is exercised
 
@@ -330,6 +333,14 @@ def serve(service: str, port: int, state: dict | None = None) -> tuple[dict, Thr
 
 
 if __name__ == "__main__":  # pragma: no cover - the stand-in emulator in a subprocess
+    import http.server as _hs
+    import socketserver as _ss
+
+    def _bind_without_dns(self):  # skip HTTPServer's reverse DNS lookup, slow on macOS CI (see conftest.py)
+        _ss.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+    _hs.HTTPServer.server_bind = _bind_without_dns
     service, port = sys.argv[2], int(sys.argv[3])
     with open(os.environ.get("STANDIN_ARGS", os.devnull), "a") as f:
         f.write(json.dumps(sys.argv[1:]) + "\n")
@@ -702,7 +713,7 @@ def test_session_process_kills_its_whole_group(tmp_path):
         import subprocess, sys, time
         c = subprocess.Popen([sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"])
         open({str(marker)!r}, "w").write(str(c.pid))
-        subprocess.run([sys.executable, "-m", "http.server", sys.argv[1], "--bind", "127.0.0.1"])
+        subprocess.run([sys.executable, {LISTEN!r}, sys.argv[1]])
     """), "{port}"], log=str(tmp_path / "log"), timeout=10)
     with p:
         assert p.start() is p
