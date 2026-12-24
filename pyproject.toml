@@ -44,6 +44,8 @@ email = "agentfixture.components.email:Email"
 payments = "agentfixture.components.payments:Payments"
 bank = "agentfixture.components.bank:Bank"
 sql = "agentfixture.components.database:SQLDatabase"
+gcp = "agentfixture.adapters.gcp:GCP"
+azure = "agentfixture.adapters.azure:Azure"
 
 [project.urls]
 Homepage = "https://github.com/kaykumar/agentfixture"

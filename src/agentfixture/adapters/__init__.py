@@ -8,3 +8,14 @@ points agent code at it through ``run.environ()``, and stops it when the run sto
 from .runtime import Container, Process, Service, ServiceError, docker_available, free_port, wait_for_port
 
 __all__ = ["Container", "Process", "Service", "ServiceError", "docker_available", "free_port", "wait_for_port"]
+
+# Cloud adapters load on first use: ``from agentfixture.adapters import GCP, Azure``.
+_LAZY = {"GCP": ".gcp", "Azure": ".azure"}
+
+
+def __getattr__(name: str) -> object:
+    if name in _LAZY:
+        import importlib
+
+        return getattr(importlib.import_module(_LAZY[name], __name__), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
