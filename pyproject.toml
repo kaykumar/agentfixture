@@ -53,6 +53,8 @@ postgres = "agentfixture.adapters.postgres:Postgres"
 mailpit = "agentfixture.adapters.mailpit:Mailpit"
 backlot = "agentfixture.adapters.backlot:Backlot"
 aws = "agentfixture.adapters.aws:AWS"
+gcp = "agentfixture.adapters.gcp:GCP"
+azure = "agentfixture.adapters.azure:Azure"
 
 [project.urls]
 Homepage = "https://github.com/kaykumar/agentfixture"

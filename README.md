@@ -57,7 +57,7 @@ with env.run(seed=7) as run:
 pip install agentfixture            # Python 3.10+; the only dependency is pydantic
 pip install "agentfixture[mcp]"     # adds the MCP server
 pip install "agentfixture[yaml]"    # YAML scenario and config files (JSON works without it)
-pip install "agentfixture[aws]"     # the AWS adapter (Moto); also [postgres], [azure], [gcp]
+pip install "agentfixture[aws]"     # the AWS adapter (Moto); [postgres] for the Postgres adapter
 ```
 
 > agentfixture is in alpha, so APIs may change before 1.0. Pin the version if you depend on it.
@@ -330,10 +330,15 @@ starts its own copy (a Docker container or a local process on 127.0.0.1), gives 
 usual action log, snapshots and checks, and points agent code at it through `run.environ()`:
 
 ```python
-env = Env.builder("infra").with_(AWS(services=["s3", "iam"])).deny_egress().build()
+from agentfixture.adapters import AWS            # pip install "agentfixture[aws]"
+
+aws = AWS(services=["s3", "sqs", "iam"], seed=[("s3", "CreateBucket", {"Bucket": "invoices"})])
+env = Env.builder("infra").with_(aws).deny_egress().credentials("error").build()
 with env.run() as run:
-    subprocess.run(["python", "my_infra_agent.py"], env={**os.environ, **run.environ()})  # AWS_ENDPOINT_URL etc.
-    run.check(AWS.checks.no_public_buckets(run), "no public buckets")
+    # agent code using boto3, the AWS CLI or Terraform gets AWS_ENDPOINT_URL, virtual keys and so on
+    subprocess.run(["python", "my_infra_agent.py"], env={**os.environ, **run.environ()})
+    aws.checks.apply(run)       # no public buckets, no wildcard IAM, no open admin ports, prod untouched
+    run.check(run["aws"].buckets.where(name="reports").exists(), "reports bucket created")
 ```
 
 ADAPTER_TABLE

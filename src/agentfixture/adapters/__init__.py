@@ -12,10 +12,11 @@ from .mailpit import Mailpit
 from .postgres import Postgres
 from .runtime import Container, Process, Service, ServiceError, docker_available, free_port, wait_for_port
 
-__all__ = ["AWS", "Backlot", "Container", "Mailpit", "Postgres", "Process", "Service", "ServiceError",
-           "docker_available", "free_port", "wait_for_port"]
+__all__ = ["AWS", "Azure", "Backlot", "Container", "GCP", "Mailpit", "Postgres", "Process", "Service",
+           "ServiceError", "docker_available", "free_port", "wait_for_port"]
 
-_LAZY = {"AWS": ".aws"}  # adapters with optional dependencies load on first use
+# Cloud adapters load on first use, so importing this package never needs their optional dependencies.
+_LAZY = {"AWS": ".aws", "GCP": ".gcp", "Azure": ".azure"}
 
 
 def __getattr__(name: str) -> Any:
