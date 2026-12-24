@@ -341,7 +341,19 @@ with env.run() as run:
     run.check(run["aws"].buckets.where(name="reports").exists(), "reports bucket created")
 ```
 
-ADAPTER_TABLE
+| Adapter | Wraps | Needs |
+|---|---|---|
+| `Postgres(schema, seed)` | PostgreSQL, with the same tools as `SQLDatabase` | `pip install "agentfixture[postgres]"`, plus Docker or a local PostgreSQL |
+| `Mailpit()` | [Mailpit](https://mailpit.axllent.org), with the same tools as `Email` | Docker or the `mailpit` binary |
+| `Backlot()` | [Backlot](https://github.com/brekkylab/backlot): Slack, Gmail, Drive, Teams, GitHub, Jira, Notion, Linear, HubSpot… | `pip install backlot` (Python 3.11+) |
+| `AWS(services)` | [Moto](https://github.com/getmoto/moto): S3, SQS, DynamoDB, IAM, EC2 and the rest of Moto | `pip install "agentfixture[aws]"` |
+| `GCP(services)` | Google's Pub/Sub and Firestore emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | Docker, or `gcloud` with its emulators |
+| `Azure(services)` | [Azurite](https://github.com/Azure/Azurite): Blob, Queue, Table | Node.js (`npx azurite`) or Docker |
+
+The cloud adapters come with checks such as no public buckets or containers, no wildcard IAM and no admin
+ports open to the internet. Emulators are good at data (objects, messages, rows) and weak at control-plane
+behaviour (IAM evaluation, networking, quotas), so an agent that passes here should also pass in a sandbox
+account before it touches production.
 
 Reports show these components as `emulator`. See [docs/ADAPTERS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/ADAPTERS.md).
 
@@ -400,13 +412,16 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 
 ## Roadmap
 
-agentfixture 0.1 is the core: the builder, runs, components SDK, humans, checks, the guard, MCP and five built-in components. Next:
+Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), five built-in
+components, Env Studio, scenario files, profiles with guarded real mode, flavours and tool parity, and
+adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
 
-- **Env Studio.** A web view of a run showing which team and channel got each message, inboxes, ledgers and a timeline you can scrub through. [See the interactive prototype (download and open it in a browser)](https://github.com/kaykumar/agentfixture/blob/main/docs/mockups/env-studio.html).
-- **Wrappers for existing emulators.** Postgres and Mailpit in containers, Backlot for SaaS, and Moto, Azurite and Google's emulators for AWS, Azure and Google Cloud.
-- **Profiles.** Switch the same agent between `sim`, a vendor `sandbox` and guarded `real` with one setting.
-- **Flavours and tool parity.** Make a generic engine match a real vendor's MCP tool names and shapes, and check it against the vendor's live `tools/list`.
-- **Scenario files.** YAML worlds and checks you can share and run in CI.
+- **A recording proxy**, so requests agent code sends straight to an emulator or vendor also appear in the action log.
+- **Container-level isolation**, so an agent running in another process or container can't get around the guard.
+- **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
+- **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
+- **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
+- **Integrations**: a pytest plugin, OpenEnv export and Inspect AI.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
 

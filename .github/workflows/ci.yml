@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -e . pytest "${{ matrix.spec }}"
+      - run: pip install -e '.[yaml]' pytest "${{ matrix.spec }}"
       - run: pytest tests/integration -q
       - name: Demo end to end
         run: agentfixture demo --save run.jsonl && test -s run.jsonl
@@ -102,7 +102,7 @@ jobs:
       - name: Test the built wheel, not the source tree
         run: |
           python -m venv /tmp/wheel-venv
-          /tmp/wheel-venv/bin/pip install dist/*.whl pytest "mcp>=1.2"
+          /tmp/wheel-venv/bin/pip install dist/*.whl pytest "mcp>=1.2" "pyyaml>=6"
           cd /tmp && /tmp/wheel-venv/bin/agentfixture --version && /tmp/wheel-venv/bin/agentfixture components
           cd "$GITHUB_WORKSPACE" && /tmp/wheel-venv/bin/python -m pytest tests -q -p no:cacheprovider
           /tmp/wheel-venv/bin/python -c "import agentfixture, pathlib; assert 'site-packages' in agentfixture.__file__, agentfixture.__file__"
