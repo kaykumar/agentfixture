@@ -11,12 +11,7 @@ Every adapter calls the same live run, so the action log, checks, the policy and
 exactly as they do with `run.handle()`. Tool errors come back to the model as text (`{"error": ..., "message":
 ...}`), never as exceptions, so the agent can react. `agentfixture.integrations.available()` lists every format.
 
-<!-- Sections below are filled in per framework. Keep each one: install line, the one-liner, a short complete
-example, and anything that framework does differently. -->
-
 ## No code: MCP
-
-<!-- mcp -->
 
 Any MCP client can use agentfixture's tools. There are two ways in.
 
@@ -75,8 +70,6 @@ MCPServerStreamableHttp(params={"url": url})                                    
 ```
 
 ## Claude Agent SDK
-
-<!-- claude-agent-sdk -->
 
 ```bash
 pip install "agentfixture[claude-agent-sdk]"
@@ -152,8 +145,6 @@ with env.run() as run:
 
 ## LangChain and LangGraph
 
-<!-- langchain -->
-
 ```bash
 pip install "agentfixture[langchain]" langchain    # or "agentfixture[langgraph]"
 ```
@@ -190,8 +181,6 @@ The same tools work in LangGraph's `ToolNode`, in your own graph, and with `ainv
 - `options` go to every `StructuredTool`, e.g. `run.tools("langchain", tags=["eval"])`.
 
 ## LlamaIndex
-
-<!-- llamaindex -->
 
 ```bash
 pip install "agentfixture[llamaindex]"
@@ -257,8 +246,6 @@ with env.run() as run:
 
 ## More frameworks
 
-<!-- more -->
-
 ### Pydantic AI
 
 ```bash
@@ -310,7 +297,6 @@ from agentfixture.components import Payments
 
 env = Env.builder("support").with_(Payments(charges=[{"id": "ch_1", "customer": "cus_1", "amount": "900.00"}])).build()
 
-
 async def main(run):
     agent = LlmAgent(name="support", model="gemini-2.5-flash", instruction="Refund $100 on ch_1.",
                      tools=run.tools("google-adk"))
@@ -320,7 +306,6 @@ async def main(run):
     async for event in runner.run_async(user_id="u", session_id=session.id, new_message=message):
         if event.is_final_response():
             print(event.content.parts[0].text)
-
 
 with env.run() as run:
     asyncio.run(main(run))

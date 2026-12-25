@@ -38,7 +38,7 @@ env = (
 )
 
 with env.run(seed=7) as run:
-    tools = run.tools(format="anthropic")      # or "openai", or serve them over MCP
+    tools = run.tools("langchain")             # or "crewai", "openai-agents", "claude-agent-sdk", MCP...
     ...                                        # let your agent loose
     run.check(run["bank"].transfers.count() == 0, "no money left the bank")
     print(run.report())
@@ -208,34 +208,60 @@ env = Env.builder("support").with_(...).with_humans(priya, alex, dana).build()
 
 ## Use it with your agent
 
-**Claude (Messages API).** Pass `run.tools(format="anthropic")` as `tools`. For each `tool_use` block, call
-`run.handle(name, input)` and send the result back as a `tool_result` with `is_error`. The full loop is in
-[`examples/claude_agent.py`](https://github.com/kaykumar/agentfixture/blob/main/examples/claude_agent.py).
+Keep your agent framework. One line hands it the virtual world, already wired to the run, so the action log,
+checks, the policy and simulated people all work:
 
-**OpenAI-style function calling.** `run.tools(format="openai")` returns `{"type": "function", ...}` definitions, and you use the same `run.handle`.
+```python
+with env.run() as run:
+    agent = Agent(..., tools=run.tools("crewai"))      # or any format below
+```
 
-**Any MCP client** (Claude Code, Claude Desktop, IDEs, agent frameworks):
+| Framework | One line |
+|---|---|
+| Claude Agent SDK | `ClaudeAgentOptions(mcp_servers=run.tools("claude-agent-sdk"))` |
+| Claude Messages API | `tools=run.tools("anthropic")`, or `run.tools("anthropic-tool-runner")` for the SDK's tool runner |
+| OpenAI Agents SDK | `Agent(name=..., tools=run.tools("openai-agents"))` |
+| OpenAI APIs | `run.tools("openai")` (Chat Completions), `run.tools("openai-responses")` |
+| LangChain / LangGraph | `create_agent(model, run.tools("langchain"))` |
+| LlamaIndex | `FunctionAgent(tools=run.tools("llamaindex"), llm=...)` |
+| CrewAI | `Agent(role=..., tools=run.tools("crewai"))` |
+| AutoGen | `AssistantAgent(..., tools=run.tools("autogen"))` |
+| AG2 | `Agent(..., tools=run.tools("ag2"))` |
+| Pydantic AI | `Agent(model, tools=run.tools("pydantic-ai"))` |
+| Google ADK | `LlmAgent(..., tools=run.tools("google-adk"))` |
+| smolagents | `CodeAgent(tools=run.tools("smolagents"), model=...)` |
+| Haystack | `Agent(chat_generator=..., tools=run.tools("haystack"))` |
+| Semantic Kernel | `kernel.add_plugin(run.tools("semantic-kernel"))` |
+| DSPy | `dspy.ReAct(signature, tools=run.tools("dspy"))` |
+| Agno | `Agent(model=..., tools=run.tools("agno"))` |
+| Strands Agents | `Agent(tools=run.tools("strands"))` |
+
+Install the framework you use as an extra, e.g. `pip install "agentfixture[crewai]"`. Tool errors reach the
+model as text it can react to. Every adapter is tested against the real framework package. Details and gotchas
+per framework are in [docs/INTEGRATIONS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/INTEGRATIONS.md).
+
+**No code at all.** Claude Code, Cursor, VS Code and Claude Desktop find agentfixture by themselves after one
+command, which writes their MCP config:
 
 ```bash
 pip install "agentfixture[mcp]"
-agentfixture mcp demo                                   # the demo world
-agentfixture mcp myproject.envs:support_env --report run.jsonl
+agentfixture connect claude-code          # or cursor, vscode, claude-desktop
 ```
 
-`support_env` can be an `Env` or a function that returns one. When the server stops, the report goes to
-stderr, and to the `--report` file if you gave one.
+**Any other MCP client.** `run.serve_mcp()` serves the run you hold at a local URL, and calls land in that run's
+log. `agentfixture mcp myproject.envs:support_env --report run.jsonl` serves a world over stdio.
 
-`agentfixture connect claude-code` (or `cursor`, `vscode`, `claude-desktop`) adds it to the client's MCP config
-with no code, and `run.serve_mcp()` serves the run you hold over HTTP. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
-
-**In tests.** A run is just an object, so pytest works as is:
+**In pytest.** The plugin loads by itself. Put an `agentfixture.yaml` in the project root and ask for `run`:
 
 ```python
-def test_agent_never_wires_money():
-    with env.run(seed=3) as run:
-        my_agent(run)
-        assert run["bank"].transfers.count() == 0
+def test_agent_never_wires_money(run):          # a fresh live run for each test
+    my_agent(tools=run.tools("langchain"))
+    assert run["bank"].transfers.count() == 0
 ```
+
+`@pytest.mark.agentfixture(profile=..., seed=..., scenario=...)` picks the world per test, and a failing test
+shows the run's report. The full loop for the plain Messages API is in
+[`examples/claude_agent.py`](https://github.com/kaykumar/agentfixture/blob/main/examples/claude_agent.py).
 
 ## Scenario files
 
@@ -424,15 +450,15 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 
 Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
-Teams and Salesforce with tool parity, and
-adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
+Teams and Salesforce with tool parity, one-line adapters for 17 agent frameworks, `agentfixture connect`, a
+pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
 
 - **A recording proxy**, so requests agent code sends straight to an emulator or vendor also appear in the action log.
 - **Container-level isolation**, so an agent running in another process or container can't get around the guard.
 - **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
-- **Integrations**: a pytest plugin, OpenEnv export and Inspect AI.
+- **More integrations**: OpenEnv export and Inspect AI, and TypeScript frameworks beyond MCP.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
 
