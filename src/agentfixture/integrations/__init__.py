@@ -38,6 +38,11 @@ FRAMEWORKS: dict[str, str] = {
     "haystack": ".haystack:tools",
     "semantic-kernel": ".semantic_kernel:tools",
     "dspy": ".dspy:tools",
+    "crewai": ".crewai:tools",
+    "autogen": ".autogen:tools",
+    "ag2": ".ag2:tools",
+    "agno": ".agno:tools",
+    "strands": ".strands:tools",
 }
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")

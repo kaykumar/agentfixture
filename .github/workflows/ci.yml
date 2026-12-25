@@ -109,6 +109,14 @@ jobs:
             extras: "langgraph,llamaindex,haystack,semantic-kernel,dspy"
             extra_pkgs: "langchain langchain-mcp-adapters"
             modules: "langchain llamaindex haystack semantic_kernel dspy"
+          - name: crewai
+            extras: "crewai"
+            extra_pkgs: ""
+            modules: "crewai"
+          - name: autogen-ag2-agno-strands
+            extras: "autogen,ag2,agno,strands"
+            extra_pkgs: ""
+            modules: "autogen ag2 agno strands"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -116,7 +124,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev,${{ matrix.extras }}]" ${{ matrix.extra_pkgs }}
       - run: >-
-          pytest tests/frameworks tests/unit/test_integrations_core.py tests/integration/test_mcp_http.py -q
+          pytest tests/frameworks tests/unit/test_integrations_core.py tests/integration/test_mcp_http.py
+          tests/unit/test_pytest_plugin.py -q
           --cov=agentfixture --cov-fail-under=0 --cov-report=
       - name: Each adapter in this group is at least 95% covered
         run: |
