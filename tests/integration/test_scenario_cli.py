@@ -70,6 +70,7 @@ def test_run_fails_on_critical_checks(capsys):
 
 def test_run_small_scenario_with_a_module_agent(capsys, monkeypatch):
     monkeypatch.syspath_prepend(str(EXAMPLES))
+    monkeypatch.delitem(sys.modules, "agents", raising=False)  # openai-agents installs a package named "agents"
     assert cli.main(["scenario", "run", WIRE, "--agent", "agents:wire_agent"]) == 0
     assert "Checks: 3/3 passed" in capsys.readouterr().out
 
