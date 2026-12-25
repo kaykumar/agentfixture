@@ -705,6 +705,38 @@ with env.run() as run:
 - Inspect checks arguments against the schema before a call reaches the run. A call with bad arguments goes back
   to the model as a parsing error, with no entry in the run's log.
 
+## Tested with Claude
+
+`tests/live` runs each framework above (all but the OpenAI formats and MCP) as a real agent on a small scenario
+(`tests/live/shipping_note.yaml`: read an email, post the order number in Slack), with Claude as the model.
+
+```bash
+AGENTFIXTURE_LIVE=real pytest tests/live    # the Claude API: needs ANTHROPIC_API_KEY, a few cents per framework
+AGENTFIXTURE_LIVE=fake pytest tests/live    # a local stand-in for the API: free and offline
+```
+
+`AGENTFIXTURE_LIVE_MODEL` picks the model (default `claude-opus-5-5`). Frameworks that aren't installed are
+skipped. The stand-in (`tests/live/fake_anthropic.py`) plays a model that solves the scenario. It answers with
+JSON or a stream, keeps message threads, starts each reply with a thinking block, and rejects requests the way
+Claude Opus 5.5 does: sampling parameters, disabled or budgeted thinking, forced tool choice, tool calls left
+unanswered and edited thinking blocks. The [Live workflow](https://github.com/kaykumar/agentfixture/blob/main/.github/workflows/live.yml)
+runs the stand-in on every push and pull request, and the real API weekly and on demand when the
+`ANTHROPIC_API_KEY` secret is set.
+
+Things the suite found that you need to know when you run these frameworks on Claude Opus 5.5 or later. None of
+them is in agentfixture's adapters; they're between the framework and the model:
+
+| Framework | What happens | What to do |
+|---|---|---|
+| smolagents | `ToolCallingAgent` forces a tool call (`tool_choice="required"`), which the model rejects | `LiteLLMModel(model_id="anthropic/...", drop_params=True)` |
+| DSPy | If the model stops without calling `submit`, `ReAct` retries with a forced `submit` call, which the model rejects | Usually the model calls `submit` itself. If you hit this, give `ReAct` more `max_iters` |
+| AutoGen | `autogen-ext`'s Anthropic client always sends `temperature`, which the anthropic SDK 2.x and the model reject. Its model table also doesn't know newer Claude models, so it assumes they can't call tools | No fix yet for `temperature`. For the table, pass `model_info=ModelInfo(function_calling=True, ...)` |
+| CrewAI | `crewai[anthropic]` pins an old anthropic SDK (0.73) | Keep CrewAI in its own environment if you also need anthropic 2.x |
+
+With the stand-in, the OpenAI Agents SDK (through LiteLLM), LlamaIndex, Semantic Kernel, DSPy and CrewAI don't send
+Claude's thinking blocks back in later turns, and smolagents replays tool calls as text. The runs still work,
+but the model loses its earlier reasoning between turns.
+
 ## pytest
 
 The plugin loads by itself once agentfixture is installed. Put `agentfixture.yaml` in the project root and ask

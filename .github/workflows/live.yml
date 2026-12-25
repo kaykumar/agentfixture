@@ -43,6 +43,8 @@ jobs:
             pkgs: autogen-agentchat "autogen-ext[anthropic]" tiktoken agno anthropic "strands-agents[anthropic]"
           - group: ag2
             pkgs: '"ag2[anthropic]"'
+          - group: inspect-ai
+            pkgs: inspect-ai anthropic
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -238,7 +238,8 @@ with env.run() as run:
 | Inspect AI | `react(tools=run.tools("inspect-ai"))`, or `inspect eval agentfixture/scenario -T path=scenario.yaml` |
 
 Install the framework you use as an extra, e.g. `pip install "agentfixture[crewai]"`. Tool errors reach the
-model as text it can react to. Every adapter is tested against the real framework package. Details and gotchas
+model as text it can react to. Every adapter is tested against the real framework package, and a live suite
+runs each one as an agent with Claude ([tests/live](https://github.com/kaykumar/agentfixture/tree/main/tests/live)). Details and gotchas
 per framework are in [docs/INTEGRATIONS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/INTEGRATIONS.md).
 
 **No code at all.** Claude Code, Cursor, VS Code and Claude Desktop find agentfixture by themselves after one
