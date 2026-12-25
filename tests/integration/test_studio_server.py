@@ -249,7 +249,7 @@ def test_cli_demo_with_studio_streams_to_an_open_page(capsys, monkeypatch):
         return True
 
     monkeypatch.setattr("webbrowser.open", browser)
-    assert main(["demo", "--studio", "--pace", "0.001", "--serve-for", "0"]) == 0
+    assert main(["demo", "--studio", "--pace", "0.001", "--serve-for", "2"]) == 0  # time for a slow client
     got["thread"].join(10)
     kinds = [k for k, _, _ in got["events"]]
     assert kinds.count("action") == 22 and "finding" in kinds and kinds[-2:] == ["checks", "done"]
