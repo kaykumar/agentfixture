@@ -135,9 +135,13 @@ class Echo(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
 
+class _Server(ThreadingHTTPServer):
+    request_queue_size = 128  # the default backlog of 5 makes macOS reset connections when 16 clients connect at once
+
+
 @pytest.fixture
 def echo():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+    server = _Server(("127.0.0.1", 0), Echo)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}"
@@ -478,7 +482,10 @@ def test_bad_requests_get_a_400_and_reach_nobody(proxies):
     s = raw(p, b"GET / HTTP/1.1\r\nX: a\r\n folded\r\n\r\n")  # obsolete line folding is still understood
     s.close()
     raw(p).close()  # connect and leave without a word
-    assert up.connections <= 1 and not sink
+    # Only the folded request may reach the emulator. Whether it's logged depends on who hangs up first: this
+    # client, or the emulator (which never answers), so allow that one entry.
+    assert up.connections <= 1 and len(sink) <= 1
+    assert all(c.args.get("path") == "/" and c.args.get("method") == "GET" for c in sink), sink
     up.close()
 
 
