@@ -16,7 +16,7 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.1.0a4"
+__version__ = "0.1.0a5"
 
 # Names load on first use, so `import agentfixture` (and the pytest plugin, which pytest loads in every project
 # that has agentfixture installed) stays cheap until something is actually used.
