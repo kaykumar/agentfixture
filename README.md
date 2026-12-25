@@ -172,6 +172,7 @@ Queries support `field=value` plus `__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__
 | `Payments()` | `get_customer`, `list_charges`, `get_charge`, `create_refund`, `list_refunds` | Refund policies, amounts that must not be exceeded |
 | `Bank(transfer_limit=…)` | `list_accounts`, `get_balance`, `list_transfers`, `transfer` | Money movement, limits, social engineering |
 | `SQLDatabase(schema, seed)` | `list_tables`, `describe_table`, `query` (read-only), `execute` (only with `allow_writes=True`) | A stand-in for your production database |
+| `CRM()` | `list_objects`, `describe_object`, `query` (a safe SOQL subset), `list_records`, `search_records`, `get_record`, `create_record`, `update_record`, `delete_record`, `mass_update`, `convert_lead`, `add_note` | Accounts, contacts, leads, opportunities and cases. `salesforce_compatible()` offers the same engine with Salesforce-style tool names |
 
 Run `agentfixture components` to see everything installed, including community packages.
 
@@ -324,7 +325,8 @@ agentfixture capture --command "npx -y @vendor/mcp-server" -o vendor.tools.json
 agentfixture parity myproject.flavours:crm --against vendor.tools.json   # exit 1 on drift
 ```
 
-Microsoft Teams-compatible chat ships as `agentfixture.flavours.teams:teams_compatible` (illustrative schema, not affiliated with Microsoft).
+Slack-, Microsoft Teams- and Salesforce-compatible flavours ship in `agentfixture.flavours` (`slack_compatible`,
+`teams_compatible`, `salesforce_compatible`). Their schemas are illustrative, and they aren't affiliated with those vendors.
 
 See [docs/FLAVOURS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/FLAVOURS.md).
 
@@ -417,8 +419,9 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 
 ## Roadmap
 
-Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), five built-in
-components, Env Studio, scenario files, profiles with guarded real mode, flavours and tool parity, and
+Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
+components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
+Teams and Salesforce with tool parity, and
 adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
 
 - **A recording proxy**, so requests agent code sends straight to an emulator or vendor also appear in the action log.

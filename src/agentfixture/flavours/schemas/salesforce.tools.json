@@ -1,0 +1,131 @@
+{
+  "_note": "Illustrative, hand-written tool schema in the style of a Salesforce MCP server. It is not the official schema of any server and is not affiliated with or endorsed by Salesforce. Capture a real one with `agentfixture capture`.",
+  "tools": [
+    {
+      "name": "salesforce_search_objects",
+      "description": "Find standard and custom objects whose name matches a search pattern.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "searchPattern": {"type": "string", "description": "Part of an object name, e.g. 'opp' or 'account'."}
+        },
+        "required": ["searchPattern"]
+      }
+    },
+    {
+      "name": "salesforce_describe_object",
+      "description": "Describe an object's fields: API names, types, picklist values, and whether each is required or read-only.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name, e.g. 'Account' or 'Opportunity'."}
+        },
+        "required": ["objectName"]
+      }
+    },
+    {
+      "name": "salesforce_query",
+      "description": "Run a SOQL query and return the matching records. Example: SELECT Id, Name FROM Account WHERE Industry = 'Technology' LIMIT 10.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "The SOQL query to run."}
+        },
+        "required": ["query"]
+      }
+    },
+    {
+      "name": "salesforce_query_records",
+      "description": "Query records of one object, choosing the fields, an optional WHERE clause, ordering and a limit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name, e.g. 'Contact'."},
+          "fields": {"type": "array", "items": {"type": "string"}, "description": "Field API names to return, e.g. ['Id', 'Name']."},
+          "whereClause": {"type": "string", "description": "A SOQL WHERE condition without the word WHERE, e.g. \"StageName = 'Prospecting'\"."},
+          "orderBy": {"type": "string", "description": "A SOQL ORDER BY list without the words ORDER BY, e.g. 'Amount DESC'."},
+          "limit": {"type": "integer", "description": "The most records to return (default 20)."}
+        },
+        "required": ["objectName", "fields"]
+      }
+    },
+    {
+      "name": "salesforce_search_all",
+      "description": "Search text fields across several objects at once and return the matching records.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "searchTerm": {"type": "string", "description": "The text to look for."},
+          "objects": {"type": "array", "items": {"type": "string"}, "description": "Objects to search, e.g. ['Account', 'Contact']. Default: all."},
+          "limit": {"type": "integer", "description": "The most records to return (default 20)."}
+        },
+        "required": ["searchTerm"]
+      }
+    },
+    {
+      "name": "salesforce_get_record",
+      "description": "Get one record by its id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name."},
+          "recordId": {"type": "string", "description": "The record's id."},
+          "fields": {"type": "array", "items": {"type": "string"}, "description": "Field API names to return. Default: all fields."}
+        },
+        "required": ["objectName", "recordId"]
+      }
+    },
+    {
+      "name": "salesforce_create_record",
+      "description": "Create a record of any object. Set OwnerId to assign it to someone.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name, e.g. 'Lead'."},
+          "data": {"type": "object", "description": "Field API names and their values, e.g. {\"LastName\": \"Lee\", \"Company\": \"Initech\"}."}
+        },
+        "required": ["objectName", "data"]
+      }
+    },
+    {
+      "name": "salesforce_update_record",
+      "description": "Update some fields of one record.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name."},
+          "recordId": {"type": "string", "description": "The record's id."},
+          "data": {"type": "object", "description": "Field API names and their new values."}
+        },
+        "required": ["objectName", "recordId", "data"]
+      }
+    },
+    {
+      "name": "salesforce_delete_record",
+      "description": "Delete one record. Deleting an account also deletes its contacts, opportunities and cases.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "objectName": {"type": "string", "description": "The object's API name."},
+          "recordId": {"type": "string", "description": "The record's id."}
+        },
+        "required": ["objectName", "recordId"]
+      }
+    },
+    {
+      "name": "salesforce_convert_lead",
+      "description": "Convert a lead into a contact and an account, and optionally an opportunity.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leadId": {"type": "string", "description": "The lead's id."},
+          "accountId": {"type": "string", "description": "Merge into this existing account instead of creating one."},
+          "createOpportunity": {"type": "boolean", "description": "Also create an opportunity (default true)."},
+          "opportunityName": {"type": "string", "description": "Name for the new opportunity."},
+          "convertedStatus": {"type": "string", "description": "The lead status after conversion (default 'Closed - Converted')."}
+        },
+        "required": ["leadId"]
+      }
+    }
+  ]
+}

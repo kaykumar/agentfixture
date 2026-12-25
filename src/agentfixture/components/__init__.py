@@ -2,6 +2,7 @@
 
 from .bank import Account, Bank, Transfer
 from .chat import Channel, Chat, Message, Slack, Teams
+from .crm import CRM
 from .database import SQLDatabase
 from .email import Email, Mail
 from .payments import Charge, Customer, Payments, Refund
@@ -9,6 +10,7 @@ from .payments import Charge, Customer, Payments, Refund
 __all__ = [
     "Account",
     "Bank",
+    "CRM",
     "Channel",
     "Charge",
     "Chat",

@@ -185,9 +185,17 @@ crm:
   sandbox:
     url: https://sandbox.example.test/mcp
     headers: {Authorization: "Bearer ${SF_SANDBOX_TOKEN}"}
-    reset:                                   # tool calls, using the exposed names
-      - {tool: delete_record, args: {object: Case, where: "Subject LIKE 'eval-%'"}}
-    # or: reset: mycompany.evals:clean_sandbox    (a function that gets the component)
+    reset: mycompany.evals:clean_sandbox     # a function that gets the component
+    # or fixed tool calls, using the exposed names:
+    # reset: [{tool: delete_record, args: {objectName: Case, recordId: "500xx000001"}}]
+```
+
+```python
+# mycompany/evals.py
+def clean_sandbox(crm):
+    found = crm.call("query", {"query": "SELECT Id FROM Case WHERE Subject LIKE 'eval-%'"}, actor="system")
+    for row in found["records"]:
+        crm.call("delete_record", {"objectName": "Case", "recordId": row["Id"]}, actor="system")
 ```
 
 - The cleanup calls run as actor `system` and, with `state_reset`, start the new trial's log.
