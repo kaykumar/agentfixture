@@ -88,6 +88,42 @@ jobs:
           path: coverage.xml
           retention-days: 7
 
+  frameworks:
+    # Each adapter in src/agentfixture/integrations/ is tested against the real framework package (offline, with
+    # scripted models: no API keys). Frameworks are grouped by what installs together.
+    name: frameworks (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: claude
+            extras: "claude-agent-sdk,anthropic-tool-runner"
+            extra_pkgs: ""
+            modules: "mcp claude_agent_sdk anthropic_tool_runner"
+          - name: openai-pydantic-adk-smolagents
+            extras: "openai-agents,pydantic-ai,google-adk,smolagents"
+            extra_pkgs: ""
+            modules: "openai_agents openai_responses pydantic_ai google_adk smolagents"
+          - name: langchain-llamaindex-haystack-sk-dspy
+            extras: "langgraph,llamaindex,haystack,semantic-kernel,dspy"
+            extra_pkgs: "langchain langchain-mcp-adapters"
+            modules: "langchain llamaindex haystack semantic_kernel dspy"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,${{ matrix.extras }}]" ${{ matrix.extra_pkgs }}
+      - run: >-
+          pytest tests/frameworks tests/unit/test_integrations_core.py tests/integration/test_mcp_http.py -q
+          --cov=agentfixture --cov-fail-under=0 --cov-report=
+      - name: Each adapter in this group is at least 95% covered
+        run: |
+          include=""
+          for m in ${{ matrix.modules }}; do include="$include,*/agentfixture/integrations/$m.py"; done
+          coverage report --include="${include#,}" --fail-under=95
+
   package:
     name: package (build, install the wheel, test it)
     runs-on: ubuntu-latest
