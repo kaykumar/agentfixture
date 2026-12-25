@@ -117,6 +117,8 @@ jobs:
             extras: "autogen,ag2,agno,strands"
             extra_pkgs: "autogen-ext"   # AutoGen's offline ReplayChatCompletionClient
             modules: "autogen ag2 agno strands"
+            # AG2 Classic (ag2<1, imported as `autogen`) takes a different path in the adapter; test it too.
+            then: 'pip install "ag2[openai]<1" && pytest tests/frameworks/test_ag2.py -q --cov=agentfixture --cov-append --cov-fail-under=0 --cov-report='
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -127,6 +129,9 @@ jobs:
           pytest tests/frameworks tests/unit/test_integrations_core.py tests/integration/test_mcp_http.py
           tests/unit/test_pytest_plugin.py -q
           --cov=agentfixture --cov-fail-under=0 --cov-report=
+      - name: Second framework version
+        if: matrix.then
+        run: ${{ matrix.then }}
       - name: Each adapter in this group is at least 95% covered
         run: |
           include=""
