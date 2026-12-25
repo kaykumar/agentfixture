@@ -184,6 +184,18 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_connect(args: argparse.Namespace) -> int:
+    from .connect import ConnectError, connect
+
+    try:
+        return connect(args.client, project=Path(args.dir), config=args.config, profile=args.profile,
+                       name=args.name, report=None if args.no_report else args.report, use_path=args.use_path,
+                       print_only=args.print, uninstall=args.remove)
+    except ConnectError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
 def _load_callable(target: str, what: str) -> Any:
     """``module:function`` or ``path/to/file.py:function``."""
     path, sep, attr = target.rpartition(":")
@@ -405,6 +417,26 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--seed", type=int, default=None, help="default: the scenario's seed, otherwise 0")
     m.add_argument("--report", metavar="PATH", help="save the run as JSON Lines when the server stops")
     m.set_defaults(fn=cmd_mcp)
+
+    from .connect import CLIENTS, DEFAULT_REPORT
+
+    con = sub.add_parser("connect", help="add agentfixture to an MCP client's config (Claude Code, Cursor, VS Code...)",
+                         description="Write or update the client's MCP config so it finds agentfixture's tools "
+                                     "with no code. Other servers in the file are kept.")
+    con.add_argument("client", choices=list(CLIENTS))
+    con.add_argument("--config", default="agentfixture.yaml", help="config file (default: agentfixture.yaml)")
+    con.add_argument("--profile", help="profile to serve (default: $AGENTFIXTURE_PROFILE when the server starts, "
+                                       "else 'test')")
+    con.add_argument("--name", default="agentfixture", help="server name in the client (default: agentfixture)")
+    con.add_argument("--report", default=DEFAULT_REPORT, metavar="PATH",
+                     help=f"where the server saves the run when it stops (default: {DEFAULT_REPORT})")
+    con.add_argument("--no-report", action="store_true", help="don't save the run")
+    con.add_argument("--use-path", action="store_true",
+                     help="start 'agentfixture' from PATH instead of this Python")
+    con.add_argument("--dir", default=".", help="project folder (default: the current folder)")
+    con.add_argument("--print", action="store_true", help="print the entry instead of writing it")
+    con.add_argument("--remove", action="store_true", help="remove the entry")
+    con.set_defaults(fn=cmd_connect)
 
     cap = sub.add_parser("capture", help="save an MCP server's tools/list as JSON (for flavours and parity)")
     src = cap.add_mutually_exclusive_group(required=True)
