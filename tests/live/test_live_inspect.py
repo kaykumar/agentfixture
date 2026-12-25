@@ -6,13 +6,13 @@ import pytest
 from _live import MODE, MODEL, SCENARIO
 
 
-def test_inspect_ai(fake_api):
+def test_inspect_ai(fake_api, tmp_path):
     inspect_ai = pytest.importorskip("inspect_ai")
     pytest.importorskip("anthropic")
     from agentfixture.integrations.inspect_ai import scenario_task
 
     [log] = inspect_ai.eval(scenario_task(str(SCENARIO), message_limit=30), model=f"anthropic/{MODEL}",
-                            display="none", log_dir=None)
+                            display="none", log_dir=str(tmp_path))
     assert log.status == "success", log.error
     [sample] = log.samples
     [score] = sample.scores.values()
