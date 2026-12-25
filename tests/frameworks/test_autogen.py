@@ -72,7 +72,7 @@ def test_options_are_rejected():
 
 
 def test_an_assistant_agent_calls_the_run():
-    from autogen_ext.models.replay import ReplayChatCompletionClient
+    ReplayChatCompletionClient = pytest.importorskip("autogen_ext.models.replay").ReplayChatCompletionClient
 
     usage = RequestUsage(prompt_tokens=0, completion_tokens=0)
     calls = [FunctionCall(id="1", name="payments_create_refund", arguments=json.dumps({"charge_id": "ch_1", "amount": 5})),

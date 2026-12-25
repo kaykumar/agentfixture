@@ -115,7 +115,7 @@ jobs:
             modules: "crewai"
           - name: autogen-ag2-agno-strands
             extras: "autogen,ag2,agno,strands"
-            extra_pkgs: ""
+            extra_pkgs: "autogen-ext"   # AutoGen's offline ReplayChatCompletionClient
             modules: "autogen ag2 agno strands"
     steps:
       - uses: actions/checkout@v4
