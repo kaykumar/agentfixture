@@ -304,3 +304,32 @@ def test_egress_guard_warns_about_stdio_servers():
     with pytest.warns(UserWarning, match="egress guard covers this Python process only.*acme"):
         with Env.builder("x").with_(r).deny_egress().build().run():
             pass
+
+
+def test_same_tool_names_in_sim_and_real_with_a_flavour(tmp_path):
+    """The Teams flavour in sim mode and a prefixed "vendor" server in real mode expose identical tools."""
+    # The stand-in vendor serves the flavour as component "teams", so its tools are teams_list_joined_teams etc.,
+    # the prefixed names a vendor's server would use.
+    (tmp_path / "vendor_teams.py").write_text(textwrap.dedent('''
+        from agentfixture import Env
+        from agentfixture.flavours.teams import teams_compatible
+        env = Env.builder("vendor").with_(teams_compatible({"Support": ["general"]})).build()
+    '''))
+    cfg = {
+        "components": {"teams": {
+            "component": "agentfixture.flavours.teams:teams_compatible",
+            "options": {"teams": {"Support": ["general"]}},
+            "real": {"command": [sys.executable, "-m", "agentfixture.cli", "mcp", "vendor_teams:env"],
+                     "cwd": str(tmp_path), "strip_prefix": "teams_", "hide": ["world_*"]},
+        }},
+        "profiles": {"test": {"default": "sim"}, "prod": {"default": "real"}},
+    }
+    with Env.from_config(cfg, "test").run() as sim:
+        sim_tools = {t["name"]: t["input_schema"] for t in sim.tools(include_world_tools=False)}
+    with Env.from_config(cfg, "prod").run() as real:
+        real_tools = {t["name"]: t["input_schema"] for t in real.tools(include_world_tools=False)}
+        assert real.report().modes == {"teams": "real"}
+        sent = real.call("teams_send_channel_message", {"team_id": "Support", "channel_id": "general", "content": "hi"})
+        assert sent["text"] == "hi"
+        assert real.components["teams"].tools()[0].name == "list_joined_teams"
+    assert sim_tools == real_tools and "teams_send_channel_message" in sim_tools
