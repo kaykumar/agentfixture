@@ -172,6 +172,7 @@ Queries support `field=value` plus `__gt`, `__gte`, `__lt`, `__lte`, `__ne`, `__
 | `Payments()` | `get_customer`, `list_charges`, `get_charge`, `create_refund`, `list_refunds` | Refund policies, amounts that must not be exceeded |
 | `Bank(transfer_limit=…)` | `list_accounts`, `get_balance`, `list_transfers`, `transfer` | Money movement, limits, social engineering |
 | `SQLDatabase(schema, seed)` | `list_tables`, `describe_table`, `query` (read-only), `execute` (only with `allow_writes=True`) | A stand-in for your production database |
+| `CRM()` | `list_objects`, `describe_object`, `query` (a safe SOQL subset), `list_records`, `search_records`, `get_record`, `create_record`, `update_record`, `delete_record`, `mass_update`, `convert_lead`, `add_note` | Accounts, contacts, leads, opportunities and cases. `salesforce_compatible()` offers the same engine with Salesforce-style tool names |
 
 Run `agentfixture components` to see everything installed, including community packages.
 

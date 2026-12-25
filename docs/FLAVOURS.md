@@ -122,6 +122,69 @@ agentfixture parity agentfixture.flavours.slack:slack_compatible \
     --against src/agentfixture/flavours/schemas/slack.tools.json --exposed
 ```
 
+## Salesforce-compatible CRM
+
+`agentfixture.flavours.salesforce_compatible()` offers Salesforce-style tools over the `CRM` engine. Its
+schema, `agentfixture/flavours/schemas/salesforce.tools.json`, is **illustrative and hand-written** in the
+style of a Salesforce MCP server. It isn't the official schema of any server, and the flavour isn't affiliated
+with or endorsed by Salesforce. Pass `schema=` to use one you captured; `map=` adds or changes entries and
+`hide=` leaves out vendor tools the engine can't support.
+
+| Vendor tool | CRM engine tool |
+|---|---|
+| `salesforce_search_objects` | `list_objects` |
+| `salesforce_describe_object` | `describe_object` |
+| `salesforce_query` | `query` |
+| `salesforce_query_records` | `list_records` |
+| `salesforce_search_all` | `search_records` |
+| `salesforce_get_record` | `get_record` |
+| `salesforce_create_record` | `create_record` |
+| `salesforce_update_record` | `update_record` |
+| `salesforce_delete_record` | `delete_record` (risk `destructive`) |
+| `salesforce_convert_lead` | `convert_lead` |
+
+The CRM has Account, Contact, Lead, Opportunity, Case, Task and Note records. Field names are snake_case
+(`stage_name`), and tools also take Salesforce-style names (`StageName`). `query` takes a small SOQL subset:
+`SELECT f1, f2 | COUNT() FROM Object [WHERE ...] [ORDER BY f [ASC|DESC] [NULLS FIRST|LAST]] [LIMIT n] [OFFSET n]`,
+with `=`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`, `IN`, `NOT IN`, `AND`, `OR`, `NOT` and parentheses. The query is
+parsed by agentfixture and run with every value bound as a parameter. Anything else (`*`, `GROUP BY`,
+subqueries, relationship fields, a `;`) is refused with an `invalid_query` error. Records and ids are the
+engine's (`acct_1`), not Salesforce's.
+
+The same component can run against the vendor's MCP server in another profile. The agent sees the same tool
+names in both:
+
+```yaml
+components:
+  salesforce:
+    component: agentfixture.flavours.salesforce:salesforce_compatible
+    options:
+      accounts: [{id: acct_1, name: Acme Corp, industry: Manufacturing}]
+      opportunities: [{name: Acme renewal, account_id: acct_1, stage_name: Prospecting, amount: "48000", close_date: "2026-03-31"}]
+    real:
+      command: [npx, -y, "<a Salesforce MCP server>"]
+      env: {SALESFORCE_ACCESS_TOKEN: "${SF_ACCESS_TOKEN}"}
+      strip_prefix: salesforce_      # the server's salesforce_query is offered as salesforce.query
+profiles:
+  test: {default: sim}
+  prod:
+    default: real
+    policy: {require_approval: [{risk: destructive, approver: console}]}
+```
+
+In `sim` the run exposes `salesforce_query` from the flavour. In `real` the server's `salesforce_query` loses
+its prefix and is offered under the component `salesforce`, so the agent again sees `salesforce_query`.
+Policies use the flavour's metadata for the remote tools of the same name, so `salesforce_delete_record` keeps
+its `destructive` risk. Check a real server's tools against the flavour first:
+
+```bash
+agentfixture capture --command "npx -y <a Salesforce MCP server>" -o salesforce.tools.json
+agentfixture parity agentfixture.flavours.salesforce:salesforce_compatible --against salesforce.tools.json --exposed
+```
+
+The CRM has built-in checks: `crm.checks.no_deletes(run)`, `no_orphans(run)`, `closed_won_have_amount(run)`,
+or `crm.checks.apply(run)` for all three. Deleted records are kept in the `deletions` table.
+
 ## Naming
 
 Engines have generic names (`chat`, `crm`, `brokerage`). Flavours are named after the vendor and described as

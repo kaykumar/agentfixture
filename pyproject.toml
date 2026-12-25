@@ -48,6 +48,7 @@ email = "agentfixture.components.email:Email"
 payments = "agentfixture.components.payments:Payments"
 bank = "agentfixture.components.bank:Bank"
 sql = "agentfixture.components.database:SQLDatabase"
+crm = "agentfixture.components.crm:CRM"
 # Adapters over existing emulators (mode "emulator"): they start a container or local process per run.
 postgres = "agentfixture.adapters.postgres:Postgres"
 mailpit = "agentfixture.adapters.mailpit:Mailpit"
