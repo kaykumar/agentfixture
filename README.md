@@ -235,6 +235,7 @@ with env.run() as run:
 | DSPy | `dspy.ReAct(signature, tools=run.tools("dspy"))` |
 | Agno | `Agent(model=..., tools=run.tools("agno"))` |
 | Strands Agents | `Agent(tools=run.tools("strands"))` |
+| Inspect AI | `react(tools=run.tools("inspect-ai"))`, or `inspect eval agentfixture/scenario -T path=scenario.yaml` |
 
 Install the framework you use as an extra, e.g. `pip install "agentfixture[crewai]"`. Tool errors reach the
 model as text it can react to. Every adapter is tested against the real framework package. Details and gotchas
@@ -450,7 +451,7 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 
 Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
-Teams and Salesforce with tool parity, one-line adapters for 17 agent frameworks, `agentfixture connect`, a
+Teams and Salesforce with tool parity, one-line adapters for 18 agent frameworks, `agentfixture connect`, a
 pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
 
 - **A recording proxy**, so requests agent code sends straight to an emulator or vendor also appear in the action log.
@@ -458,7 +459,7 @@ pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud an
 - **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
-- **More integrations**: OpenEnv export and Inspect AI, and TypeScript frameworks beyond MCP.
+- **More integrations**: OpenEnv export, and TypeScript frameworks beyond MCP.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
 

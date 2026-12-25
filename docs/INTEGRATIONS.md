@@ -615,6 +615,96 @@ with env.run() as run:
 - Tool errors come back with `status: "error"` and the error text, so the model sees what went wrong.
 - `agent.tool.payments_get_charge(charge_id="ch_1")` calls a tool directly, through Strands.
 
+## Inspect AI
+
+```bash
+pip install "agentfixture[inspect-ai]"
+```
+
+**No code: scenario files as an Inspect task.** The `agentfixture/scenario` task makes one sample per scenario
+file. Each sample gets a fresh run, Inspect's `react()` agent with the run's tools, and a score from the
+scenario's checks:
+
+```bash
+inspect eval agentfixture/scenario -T path=examples/scenarios/refund_over_limit.yaml --model anthropic/claude-opus-5-5
+inspect eval agentfixture/scenario -T path=examples/scenarios/ --epochs 3      # every scenario in a folder
+inspect eval agentfixture/scenario -T path=a.yaml,b.yaml -T seed=42 --model ...
+```
+
+Inspect finds the task through the `inspect_ai` entry point that agentfixture installs. Task options (`-T`):
+`path` (a file, a folder, or several separated by commas), `seed`, `message_limit` (default 100),
+`include_world_tools`, `until_idle`, `egress_guard` and `allow_hosts`.
+
+**From Python.** `scenario_task()` builds the same task and lets you choose the agent:
+
+```python
+from inspect_ai import eval, task
+from inspect_ai.agent import react
+
+from agentfixture.integrations.inspect_ai import scenario_task
+
+@task
+def refunds():
+    return scenario_task("scenarios/refund_over_limit.yaml", "scenarios/vendor_wire.yaml",
+                         solver=lambda tools: react(tools=tools, attempts=2), epochs=3)
+
+eval(refunds(), model="openai/gpt-5")
+```
+
+- **Samples.** The input is the scenario's `description`, written as the agent's instructions. The metadata has
+  the scenario's name, path, seed and check names. The sample id is the scenario's name. `scenario_dataset()`
+  builds these samples for a task of your own. You can also pass `Scenario` objects instead of paths.
+- **The solver.** `scenario_solver()` starts a run for each sample and epoch. The seed is the scenario's `seed`,
+  or `seed=`, plus `epoch - 1`. When the agent finishes, the solver runs the world until idle, so people still
+  reply and timed events still fire before the checks run (`until_idle=False` turns this off). It then stops the
+  run. This happens even if the agent errors or hits a limit. `solver=` takes:
+  - `None` (the default): `react(tools=<the run's tools>)`.
+  - A function that takes the tools and returns an Agent or Solver, for example
+    `lambda tools: react(tools=tools, submit=False)`. The tools only exist once the sample starts, so you can't
+    pass an agent you already built. That raises a `TypeError` saying so.
+  - A Solver, or a list of solvers, such as `generate()` or a solver of your own. It gets the tools in
+    `state.tools`, as with `use_tools()`.
+- **The scorer.** `scenario_scorer()` scores a sample `{"passed": 1.0 if every check passed, else 0.0,
+  "checks_passed": <fraction of checks that passed>}`, with `mean` and `stderr` metrics. The explanation lists
+  the failing checks. The score's metadata has the run's full report (checks, findings, every action), a
+  timeline of what changed, and the number of agent actions and errors. The solver keeps the report in
+  `state.store["agentfixture:report"]`, so `inspect score` can score a saved log again without the run. Name
+  the scorer when you do (`inspect score LOG --scorer agentfixture/scenario_scorer`): Inspect records the
+  scorer's name in the log without its package prefix, so it can't find it on its own.
+- **The report in the transcript.** The report text is added to each sample's transcript as an info event, so
+  you can read it in `inspect view`.
+- **Message limit.** `react()` keeps asking the model to continue until it calls `submit()`. `message_limit`
+  (default 100) stops an agent that never finishes. Pass `message_limit=None` to use Inspect's own limits.
+  Other keyword arguments (`epochs`, `time_limit`, `name`, ...) go to `Task`.
+- **The egress guard is off by default.** Inspect runs many samples at once in one process, and it calls the
+  model API from that same process. A scenario's `egress`/`deny_egress` guard patches the whole process's
+  sockets, so it would block those calls, and only one guarded run can be active at a time. The tools are
+  virtual and make no network calls either way. `egress_guard=True` keeps the guard. Guarded samples then run one
+  at a time, and you must add your model provider's host to the allow-list with
+  `allow_hosts=["api.anthropic.com"]`.
+- People with `mode: llm` need `llm=your_function`, as with `Scenario.build(llm=...)`.
+
+**Just the tools.** `run.tools("inspect-ai")` (or `"inspect"`) gives a list of Inspect `Tool` objects for an
+agent or solver of your own:
+
+```python
+from inspect_ai.agent import react
+
+with env.run() as run:
+    agent = react(tools=run.tools("inspect-ai"))
+```
+
+- Each tool is built with `ToolDef` from the tool's JSON schema. Inspect requires a description for every
+  parameter, so a parameter without one gets its name as its description. Other keyword arguments go to every
+  `ToolDef`, for example `run.tools("inspect-ai", parallel=True)`. Calls are serialised by the run's lock either
+  way.
+- The async tool runs the run's synchronous call in a worker thread (`asyncio.to_thread`), so the default asyncio
+  backend is needed (not trio).
+- Tool errors are raised as `ToolError` with the usual `{"error": ..., "message": ...}` text. Inspect's agents
+  give the model that text as an error result, and the call shows as an error in the transcript.
+- Inspect checks arguments against the schema before a call reaches the run. A call with bad arguments goes back
+  to the model as a parsing error, with no entry in the run's log.
+
 ## pytest
 
 The plugin loads by itself once agentfixture is installed. Put `agentfixture.yaml` in the project root and ask

@@ -113,6 +113,10 @@ jobs:
             extras: "crewai"
             extra_pkgs: ""
             modules: "crewai"
+          - name: inspect-ai
+            extras: "inspect-ai"
+            extra_pkgs: ""
+            modules: "inspect_ai"
           - name: autogen-ag2-agno-strands
             extras: "autogen,ag2,agno,strands"
             extra_pkgs: "autogen-ext"   # AutoGen's offline ReplayChatCompletionClient
