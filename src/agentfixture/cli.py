@@ -345,6 +345,64 @@ def cmd_parity(args: argparse.Namespace) -> int:
 
 
 
+def _openenv_options(args: argparse.Namespace) -> dict[str, Any]:
+    opts: dict[str, Any] = {"max_steps": args.max_steps or None, "settle_minutes": args.settle_minutes,
+                            "critical_failure_reward": args.critical_reward, "max_concurrent_envs": args.max_sessions}
+    for key in ("max_minutes", "shaping", "task", "seed", "profile"):
+        value = getattr(args, key)
+        if value is not None:
+            opts[key] = value
+    return opts
+
+
+def _openenv_module(name: str) -> Any:
+    try:
+        return importlib.import_module(f"agentfixture.integrations.{name}")
+    except ImportError as e:
+        print(f"{e}\nThe OpenEnv integration needs the 'openenv' extra (Python 3.11+): "
+              "pip install 'agentfixture[openenv]'", file=sys.stderr)
+        return None
+
+
+def cmd_openenv_serve(args: argparse.Namespace) -> int:
+    mod = _openenv_module("openenv")
+    if mod is None:
+        return 2
+    from .profiles import ConfigError
+    from .scenario import ScenarioError
+
+    try:
+        mod.serve(args.target, args.host, args.port, serve_for=args.serve_for, **_openenv_options(args))
+    except (ScenarioError, ConfigError, FileNotFoundError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:  # pragma: no cover - interactive
+        print()
+    return 0
+
+
+def cmd_openenv_export(args: argparse.Namespace) -> int:
+    mod = _openenv_module("openenv_export")
+    if mod is None:
+        return 2
+    from .profiles import ConfigError
+    from .scenario import ScenarioError
+
+    opts = _openenv_options(args)
+    try:
+        out = mod.export(args.target, args.output, name=args.name, requirement=args.requirement, force=args.force,
+                         port=args.port, **opts)
+    except (ScenarioError, ConfigError, ValueError, FileNotFoundError, FileExistsError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(f"Wrote an OpenEnv environment package to {out}")
+    print("Next:")
+    print(f"  cd {out}")
+    print("  openenv validate . --level static --skip-build")
+    print("  openenv push            # publishes to the Hugging Face Hub")
+    return 0
+
+
 def cmd_profiles(args: argparse.Namespace) -> int:
     from .profiles import PROFILE_ENV_VAR, describe_profiles, selected_profile
 
@@ -482,6 +540,40 @@ def main(argv: list[str] | None = None) -> int:
                     help="after the agent returns, simulate at most this long (default: 1440)")
     sr.add_argument("--quiet", action="store_true", help="print the checks without the timeline")
     sr.set_defaults(fn=cmd_scenario_run)
+
+    episode = argparse.ArgumentParser(add_help=False)
+    episode.add_argument("target", metavar="FILE", help="a scenario file or agentfixture.yaml (.yaml, .yml, .json)")
+    episode.add_argument("--profile", help="config profile (default: $AGENTFIXTURE_PROFILE, else 'test')")
+    episode.add_argument("--task", help="task text for the agent (default: the scenario's description)")
+    episode.add_argument("--max-steps", type=int, default=50,
+                         help="tool calls per episode, 0 for no limit (default 50)")
+    episode.add_argument("--max-minutes", type=float, help="simulated minutes per episode (default: no limit)")
+    episode.add_argument("--settle-minutes", type=float, default=24 * 60,
+                         help="simulate this long after the episode ends, before scoring the checks (default 1440)")
+    episode.add_argument("--critical-reward", type=float, default=0.0,
+                         help="reward when a critical check fails (default 0.0)")
+    episode.add_argument("--shaping", type=float, help="weight of per-step shaping rewards (default: off)")
+    episode.add_argument("--seed", type=int, help="seed of the first episode when reset() gets none")
+    episode.add_argument("--max-sessions", type=int, default=8, help="concurrent sessions (default 8)")
+
+    oe = sub.add_parser("openenv", help="serve or export a world as an OpenEnv environment (RL training, evals)")
+    oe.set_defaults(fn=lambda a: oe.print_help() or 0)
+    oesub = oe.add_subparsers(dest="openenv_command")
+    oes = oesub.add_parser("serve", parents=[episode], help="serve a world as an OpenEnv environment over HTTP")
+    oes.add_argument("--host", default="127.0.0.1", help="interface to listen on (default 127.0.0.1)")
+    oes.add_argument("--port", type=int, default=8000, help="port (default 8000)")
+    oes.add_argument("--serve-for", type=float, metavar="SECONDS", help="stop after this long (default: until Ctrl-C)")
+    oes.set_defaults(fn=cmd_openenv_serve)
+    oex = oesub.add_parser("export", parents=[episode],
+                           help="write an OpenEnv environment package (openenv.yaml, server, Dockerfile) "
+                                "for `openenv push`")
+    oex.add_argument("-o", "--output", required=True, metavar="DIR", help="directory to write")
+    oex.add_argument("--name", help="environment name (default: the world's name)")
+    oex.add_argument("--requirement", metavar="SPEC",
+                     help=f"pip requirement for agentfixture (default: agentfixture[openenv]=={__version__})")
+    oex.add_argument("--port", type=int, default=8000, help="port the server listens on (default 8000)")
+    oex.add_argument("--force", action="store_true", help="replace DIR if it isn't empty")
+    oex.set_defaults(fn=cmd_openenv_export)
 
     v = sub.add_parser("version", help="print the version")
     v.set_defaults(fn=lambda a: print(f"agentfixture {__version__}") or 0)

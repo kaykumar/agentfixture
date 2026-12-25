@@ -536,7 +536,7 @@ def view(self) -> ViewSpec:
 ## 11. Integrations
 
 - **pytest plugin:** `@pytest.fixture` from an `Env`. Snapshot once per session, restore per test, so tests are fast.
-- **OpenEnv export:** `env.as_openenv()` wraps a whole multi-component world as one OpenEnv environment (`reset` = restore, `step` = MCP tool call, `state` = action log plus diff). This plugs straight into RL training stacks, and OpenEnv's Stripe World can in turn be used as a backend.
+- **OpenEnv export:** `AgentFixtureEnvironment(world)` wraps a whole multi-component world as one OpenEnv environment (`reset` = a fresh run, `step` = a tool call, `state` = the action log, reward = the checks); `agentfixture openenv serve` serves it and `agentfixture openenv export` writes a package for `openenv push`. This plugs straight into RL training stacks, and OpenEnv's Stripe World can in turn be used as a backend.
 - **Inspect AI:** a sandbox provider plus a scorer that runs the checks.
 - **Reports:** JSON as the source of truth, plus HTML and JUnit XML for CI.
 

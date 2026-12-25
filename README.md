@@ -251,6 +251,16 @@ agentfixture connect claude-code          # or cursor, vscode, claude-desktop
 **Any other MCP client.** `run.serve_mcp()` serves the run you hold at a local URL, and calls land in that run's
 log. `agentfixture mcp myproject.envs:support_env --report run.jsonl` serves a world over stdio.
 
+**RL training with OpenEnv.** Any scenario or config is also an [OpenEnv](https://github.com/meta-pytorch/OpenEnv)
+environment, for TRL, torchforge and other trainers: each session gets its own run, actions are tool calls, and
+the reward is the share of the world's checks that passed. Export it as a package to push to the Hugging Face Hub:
+
+```bash
+pip install "agentfixture[openenv]"
+agentfixture openenv serve scenarios/refund_over_limit.yaml --port 8000
+agentfixture openenv export scenarios/refund_over_limit.yaml -o envs/acme_refunds   # then: openenv push
+```
+
 **In pytest.** The plugin loads by itself. Put an `agentfixture.yaml` in the project root and ask for `run`:
 
 ```python
@@ -458,7 +468,7 @@ pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud an
 - **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
-- **More integrations**: OpenEnv export and Inspect AI, and TypeScript frameworks beyond MCP.
+- **More integrations**: Inspect AI, and TypeScript frameworks beyond MCP.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
 
