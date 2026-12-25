@@ -438,7 +438,7 @@ The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/
 Publishing a GitHub release builds the package and uploads it to PyPI
 (see [`.github/workflows/release.yml`](https://github.com/kaykumar/agentfixture/blob/main/.github/workflows/release.yml)).
 Bump `version` in `pyproject.toml` and `__version__` in `src/agentfixture/__init__.py`, then
-create a release tagged `v<version>`, for example `v0.1.0a2`. The workflow refuses to publish if the tag and
+create a release tagged `v<version>`, for example `v0.1.0a3`. The workflow refuses to publish if the tag and
 the version don't match.
 
 ## License

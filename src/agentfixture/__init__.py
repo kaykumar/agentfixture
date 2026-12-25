@@ -17,7 +17,7 @@ from .humans import LLM, Human, Scripted, Silent
 from .sdk import Component, Resource, State, ToolError, tool
 from .spec import SPEC_VERSION, Action, Event
 
-__version__ = "0.1.0a2"
+__version__ = "0.1.0a3"
 
 __all__ = [
     "LLM",
