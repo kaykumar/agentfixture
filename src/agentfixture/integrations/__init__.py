@@ -31,6 +31,13 @@ FRAMEWORKS: dict[str, str] = {
     "pydantic-ai": ".pydantic_ai:tools",
     "google-adk": ".google_adk:tools",
     "smolagents": ".smolagents:tools",
+    "langchain": ".langchain:tools",
+    "langgraph": ".langchain:tools",
+    "llamaindex": ".llamaindex:tools",
+    "llama-index": ".llamaindex:tools",
+    "haystack": ".haystack:tools",
+    "semantic-kernel": ".semantic_kernel:tools",
+    "dspy": ".dspy:tools",
 }
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")
