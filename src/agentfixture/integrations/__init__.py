@@ -22,7 +22,13 @@ from ._common import AgentTool, agent_tools, args_model
 __all__ = ["FRAMEWORKS", "AgentTool", "agent_tools", "args_model", "available", "tools_for"]
 
 # format name -> "module:function". Module paths starting with "." are relative to this package.
-FRAMEWORKS: dict[str, str] = {}
+FRAMEWORKS: dict[str, str] = {
+    "crewai": ".crewai:tools",
+    "autogen": ".autogen:tools",
+    "ag2": ".ag2:tools",
+    "agno": ".agno:tools",
+    "strands": ".strands:tools",
+}
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")
 
