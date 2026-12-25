@@ -299,8 +299,11 @@ profiles:
 env = Env.from_config("agentfixture.yaml", profile="staging")   # or set AGENTFIXTURE_PROFILE
 ```
 
-In `sandbox` and `real` mode a component forwards calls to the vendor's own MCP server, with its tool names,
-descriptions and schemas unchanged. The calls are still logged and checked, and a `Policy` can guard them.
+In `sandbox` and `real` mode a component forwards calls to the vendor's own MCP server, with its descriptions
+and schemas unchanged. `strip_prefix` and `rename` line the vendor's tool names up with the virtual ones, so
+the agent sees the same tools in every profile. The calls are still logged and checked, a `Policy` can
+guard them, and a sandbox `reset` hook cleans up between trials (it never runs against production).
+`run.mcp_servers()` routes agents through agentfixture whenever there's a policy or a real component.
 Reports label each component's mode. `agentfixture profiles` prints what each profile resolves to. See
 [docs/PROFILES.md](https://github.com/kaykumar/agentfixture/blob/main/docs/PROFILES.md).
 

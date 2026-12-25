@@ -85,7 +85,9 @@ is either a string (the component to use) or a mapping with:
 - `sandbox`, `real`, `remote`: where the vendor's MCP server is. `remote` is used for whichever of
   sandbox or real has no section of its own. Keys: `command` *or* `url`, plus `env`, `headers`,
   `cwd` (relative to the config file), `tools` (metadata overrides), `hide` (tool names or globs to
-  leave out), `timeout` (seconds, default 60).
+  leave out), `timeout` (seconds, default 60), `strip_prefix` and `rename` (see
+  [Matching tool names](#matching-tool-names)) and, in `sandbox`/`remote` only, `reset` (see
+  [Clean state between trials](#clean-state-between-trials)).
 
 A component with only `remote:` has no virtual version, so it can't run in `sim` mode.
 
@@ -147,10 +149,54 @@ env = Env.builder("staging").with_(payments).credentials(allow=payments.credenti
 - The MCP client runs on a background thread, so the run's API stays synchronous. `run.stop()` closes
   the session and the server process. Both mcp 1.x and 2.x work.
 - **Snapshots:** the state lives on the vendor's side, so `snapshot()` does nothing and `restore()`
-  can't undo anything. `run.reset()` raises a `RemoteStateWarning` and carries on with the virtual
-  components reset and the remote ones unchanged. If trials need clean state, use a fresh sandbox
-  account per trial. `run["payments"]` has no tables for a remote component; check outcomes through
-  the action log (`run.actions`) instead.
+  can't undo anything by itself. See [Clean state between trials](#clean-state-between-trials).
+  `run["payments"]` has no tables for a remote component; check outcomes through the action log
+  (`run.actions`) instead.
+
+## Matching tool names
+
+The point of profiles is that the agent sees the same tools in every profile. The run names a tool
+`<component>_<tool>`, so the remote server's tool names have to match the virtual component's:
+
+- **The server prefixes its tools** (`slack_post_message`): `strip_prefix: slack_` exposes it as
+  `post_message`, so a component called `slack` shows `slack_post_message`, not `slack_slack_post_message`.
+- **Names differ in other ways**: `rename: {chat_postMessage: post_message}` maps one server tool to
+  one exposed name. `rename` wins over `strip_prefix`. Two server tools that would end up with the same
+  name stop the run with an error.
+- `tools:` overrides and `hide:` patterns match either the server's name or the exposed name.
+- **The virtual side** should copy the vendor's tools: that's what flavours are for. Capture the real
+  server once, build the virtual component as a flavour of that schema, and check them in CI:
+
+```bash
+agentfixture capture --command "<command that starts the vendor's server>" -o slack.tools.json
+agentfixture parity agentfixture.flavours.slack:slack_compatible --against slack.tools.json --exposed
+```
+
+See [FLAVOURS.md](FLAVOURS.md) for the Slack, Teams and Salesforce flavours.
+
+## Clean state between trials
+
+agentfixture can't undo changes on a vendor's service. For a sandbox you can describe the cleanup
+yourself with `reset`, which runs on `run.reset()`:
+
+```yaml
+crm:
+  component: agentfixture.flavours.salesforce:salesforce_compatible
+  sandbox:
+    url: https://sandbox.example.test/mcp
+    headers: {Authorization: "Bearer ${SF_SANDBOX_TOKEN}"}
+    reset:                                   # tool calls, using the exposed names
+      - {tool: delete_record, args: {object: Case, where: "Subject LIKE 'eval-%'"}}
+    # or: reset: mycompany.evals:clean_sandbox    (a function that gets the component)
+```
+
+- The cleanup calls run as actor `system` and, with `state_reset`, start the new trial's log.
+- If the hook fails, or there isn't one, the run carries on with a `RemoteStateWarning` and logs
+  `state_not_restored`.
+- **Reset hooks never run in `real` mode.** A `real:` section with `reset` is refused, and a shared
+  `remote:` section's `reset` is ignored when the profile runs it in `real` mode. Cleanup code must
+  never be one typo away from deleting production data.
+- Without a hook, use a fresh sandbox account per trial if trials need clean state.
 
 ## Policy (guarded real mode)
 
@@ -229,11 +275,11 @@ options = ClaudeAgentOptions(mcp_servers=mcp_config(servers))   # {"payments": {
   That process has **its own run** (same seed, its own log and report: add `--report run.jsonl` to
   its args to keep it). To have the agent's calls land in this run's log, give the agent
   `run.tools()` and `run.handle()` instead.
-- Direct connections to real servers skip the policy, and you get a warning if one is set. Use
-  `run.mcp_servers(proxy=True)` to route every component, real ones included, through one
-  `agentfixture mcp` server that applies the policy and keeps the action log.
-- Tool names differ by server: the agentfixture server names tools `<component>_<tool>`, while a
-  vendor's server uses its own names. With `proxy=True` the names match the virtual ones in every profile.
+- **Proxying is the default when it matters.** If the env has a policy, a component in `real` mode, or
+  a remote with `strip_prefix`/`rename`, every component is routed through one `agentfixture mcp`
+  server that applies the policy, keeps the action log and shows the same tool names as the virtual
+  components. Otherwise sandbox servers are listed directly. `proxy=True` always proxies;
+  `proxy=False` always connects directly, with a warning when that loses the policy, the log or the names.
 
 ## CLI
 
@@ -247,7 +293,12 @@ agentfixture mcp --config agentfixture.yaml --only teams,email --report run.json
 
 ## Limitations
 
-- No snapshot or restore for sandbox and real components (see above).
+- No snapshot or restore for sandbox and real components; use a sandbox `reset` hook (see above).
+- The egress guard covers the Python process only. A stdio MCP server runs in its own process and can
+  reach any host, so the run warns when the guard is on and such a server is configured. Use a `url:`
+  server, or run the server in a container with its own network rules.
+- agentfixture in front of production is a guarded pass-through: it adds a hop and has no high
+  availability of its own. Use real mode for supervised runs and canaries, with a strict policy.
 - `run["component"]` state queries only work for virtual components.
 - Streamable HTTP remotes are tested with an in-memory stand-in for the network. stdio remotes are
   tested end to end against a real MCP server in a subprocess. No test contacts a vendor.

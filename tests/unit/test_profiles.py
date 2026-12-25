@@ -262,12 +262,14 @@ def test_mcp_servers_for_a_config_file(tmp_path, monkeypatch):
     assert len(proxied) == 1 and "--only" not in proxied[0]["args"] and proxied[0]["mode"] == "sandbox,sim"
 
 
-def test_mcp_servers_warns_that_direct_connections_skip_the_policy(monkeypatch):
+def test_mcp_servers_routes_real_mode_through_agentfixture_by_default(monkeypatch):
     monkeypatch.setenv("VENDOR_LIVE_KEY", "x")
     monkeypatch.setenv("CRM_TOKEN", "x")
     run = Env.from_config(CONFIG, "prod").run()
+    (entry,) = run.mcp_servers(target="pkg.envs:support")  # real mode and a policy: one proxied server
+    assert entry["name"] == "agentfixture" and "--only" not in entry["args"]
     with pytest.warns(UserWarning, match="bypass the policy"):
-        run.mcp_servers(target="pkg.envs:support")
+        run.mcp_servers(target="pkg.envs:support", proxy=False)
 
 
 def test_mcp_servers_needs_a_target_without_a_config_file():
@@ -334,3 +336,67 @@ def test_the_example_config_builds_in_every_profile():
     assert env.allow_env == ["PAYMENTS_LIVE_KEY"] and env.policy is not None
     with Env.from_config(path, "test").run() as run:
         assert run.call("orders_query", {"sql": "SELECT total FROM orders"})
+
+
+# -- tool names, reset hooks and proxying ------------------------------------------
+def _cfg(section, mode="sandbox", **extra):
+    return {"components": {"crm": {"component": "payments", mode: {"command": ["srv"], **section}}},
+            "profiles": {"p": {"default": "sim", "crm": "sandbox" if mode == "remote" else mode}}, **extra}
+
+
+def wipe(component):  # used as reset: "test_profiles:wipe"
+    component.wiped = True
+
+
+def test_remote_sections_take_strip_prefix_rename_and_reset():
+    env = Env.from_config(_cfg({"strip_prefix": "crm_", "rename": {"crm_q": "query"},
+                                "reset": [{"tool": "delete_all", "args": {"confirm": True}}]}), "p")
+    (r,) = env.components
+    assert (r.strip_prefix, r.rename, r.reset_hook) == ("crm_", {"crm_q": "query"},
+                                                        [{"tool": "delete_all", "args": {"confirm": True}}])
+    env = Env.from_config(_cfg({"reset": f"{__name__}:wipe"}), "p")
+    assert env.components[0].reset_hook is wipe
+
+
+def test_a_shared_remote_section_never_resets_production():
+    cfg = _cfg({"reset": [{"tool": "wipe"}]}, mode="remote")
+    assert Env.from_config(cfg, "p").components[0].reset_hook == [{"tool": "wipe"}]  # sandbox
+    cfg["profiles"]["p"]["crm"] = "real"
+    assert Env.from_config(cfg, "p").components[0].reset_hook is None
+
+
+@pytest.mark.parametrize("section, match", [
+    ({"rename": ["a"]}, "rename: must be a mapping"),
+    ({"strip_prefix": 3}, "strip_prefix: must be a string"),
+    ({"reset": "nocolon"}, "reset: must be"),
+    ({"reset": [{"args": {}}]}, "reset: must be"),
+    ({"reset": f"{__name__}:missing"}, "can't import"),
+])
+def test_bad_remote_options(section, match):
+    with pytest.raises(ConfigError, match=match):
+        Env.from_config(_cfg(section), "p")
+
+
+def test_reset_in_a_real_section_is_refused():
+    with pytest.raises(ConfigError, match="real mode"):
+        Env.from_config(_cfg({"reset": [{"tool": "wipe"}]}, mode="real"), "p")
+
+
+def test_needs_proxy():
+    from agentfixture.profiles import needs_proxy
+
+    def run_with(*comps, policy=None):
+        b = Env.builder("x")
+        for c in comps:
+            b.with_(c)
+        if policy:
+            b.policy(policy)
+        return b.build().run()
+
+    assert not needs_proxy(run_with(Payments()))
+    assert not needs_proxy(run_with(Payments(), Remote("crm", command=["s"], mode="sandbox")))
+    assert needs_proxy(run_with(Remote("crm", command=["s"], mode="real")))
+    assert needs_proxy(run_with(Remote("crm", command=["s"], strip_prefix="crm_")))
+    assert needs_proxy(run_with(Remote("crm", command=["s"], rename={"a": "b"})))
+    assert needs_proxy(run_with(Remote("crm", command=["s"]), policy=Policy().deny("x_*")))
+    assert not needs_proxy(run_with(Payments(), policy=Policy().deny("x_*")))  # nothing remote to bypass

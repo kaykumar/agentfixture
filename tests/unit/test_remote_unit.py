@@ -129,3 +129,61 @@ def test_restore_inside_a_run_warns_and_logs():
     assert any(issubclass(x.category, RemoteStateWarning) for x in w)
     assert run.log[-1].op == "state_not_restored" and "real mode" in run.log[-1].error
 
+
+
+# -- tool names, reset hooks ------------------------------------------------------
+def test_exposed_names_strip_prefix_and_rename():
+    r = Remote("slack", command=["srv"], strip_prefix="slack_", rename={"slack_chat_postMessage": "post_message"})
+    assert r.exposed_name("slack_list_channels") == "list_channels"
+    assert r.exposed_name("slack_chat_postMessage") == "post_message"  # rename wins
+    assert r.exposed_name("search") == "search"  # no prefix: kept
+    assert r.exposed_name("slack_") == "slack_"  # nothing left after the prefix: kept
+    assert Remote("x", command=["srv"]).exposed_name("slack_a") == "slack_a"
+
+
+def test_metadata_matches_exposed_or_server_name():
+    r = Remote("pay", command=["srv"], strip_prefix="pay_",
+               tools={"refund": {"risk": "money"}, "pay_void": {"mutating": False}},
+               defaults=[ToolSpec("get_charge", "", {}, mutating=False)])
+    assert r._spec({"name": "pay_refund"}).name == "refund" and r._spec({"name": "pay_refund"}).risk == "money"
+    assert r._spec({"name": "pay_void"}).mutating is False  # override keyed by the server's name
+    assert r._spec({"name": "pay_get_charge"}).mutating is False  # default keyed by the exposed name
+
+
+def test_reset_hook_checks():
+    with pytest.raises(ValueError, match="real mode"):
+        Remote("x", command=["srv"], mode="real", reset=lambda c: None)
+    with pytest.raises(ValueError, match="tool: <name>"):
+        Remote("x", command=["srv"], reset=[{"args": {}}])
+    with pytest.raises(ValueError, match="tool: <name>"):
+        Remote("x", command=["srv"], reset=[{"tool": "t", "args": [1]}])
+    r = Remote("x", command=["srv"], strip_prefix="x_", rename={"a": "b"}, reset=[{"tool": "wipe"}])
+    c = copy.deepcopy(r)
+    assert (c.strip_prefix, c.rename, c.reset_hook) == ("x_", {"a": "b"}, [{"tool": "wipe"}])
+
+
+def test_reset_hook_function_runs_on_restore():
+    run = Env.builder("x").with_(Payments()).build().run()
+    calls = []
+    r = Remote("crm", command=["srv"], mode="sandbox", reset=lambda comp: calls.append(comp.name))
+    r._ctx = run
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no RemoteStateWarning
+        r.restore("crm-remote-s1")
+    assert calls == ["crm"] and run.log[-1].op == "state_reset" and run.log[-1].error is None
+    r._ctx = None
+    r.restore("crm-remote-s1")  # no run attached: still runs, nothing to log
+    assert calls == ["crm", "crm"]
+
+
+def test_failing_reset_hook_warns_and_logs():
+    run = Env.builder("x").with_(Payments()).build().run()
+
+    def boom(comp):
+        raise RuntimeError("sandbox said no")
+
+    r = Remote("crm", command=["srv"], mode="sandbox", reset=boom)
+    r._ctx = run
+    with pytest.warns(RemoteStateWarning, match="reset hook failed.*sandbox said no"):
+        r.restore("s1")
+    assert run.log[-1].op == "state_not_restored" and "reset hook failed" in run.log[-1].error

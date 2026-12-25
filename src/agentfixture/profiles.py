@@ -38,7 +38,7 @@ TOP_KEYS = {"name", "components", "profiles", "egress", "credentials", "policy",
 SETTING_KEYS = {"egress", "credentials", "policy", "tick"}
 PROFILE_KEYS = {"default"} | SETTING_KEYS
 COMPONENT_KEYS = {"component", "options", "sandbox", "real", "remote"}
-REMOTE_KEYS = {"command", "url", "env", "headers", "cwd", "tools", "hide", "timeout"}
+REMOTE_KEYS = {"command", "url", "env", "headers", "cwd", "tools", "hide", "timeout", "strip_prefix", "rename", "reset"}
 
 
 class ConfigError(ValueError):
@@ -128,6 +128,19 @@ def _validate_remote(spec: Any, where: str) -> None:
         raise ConfigError(f"{where}: unknown key(s) {sorted(bad)}; expected {sorted(REMOTE_KEYS)}")
     if ("command" in spec) == ("url" in spec):
         raise ConfigError(f"{where}: needs exactly one of command: or url:")
+    if "rename" in spec and not isinstance(spec["rename"], dict):
+        raise ConfigError(f"{where}.rename: must be a mapping of server tool name to exposed name")
+    if "strip_prefix" in spec and not isinstance(spec["strip_prefix"], str):
+        raise ConfigError(f"{where}.strip_prefix: must be a string, like slack_")
+    if "reset" in spec:
+        if where.endswith(".real"):
+            raise ConfigError(f"{where}.reset: reset hooks aren't allowed in real mode, so cleanup can never run "
+                              "against production. Put it in the sandbox: section.")
+        reset = spec["reset"]
+        ok = (isinstance(reset, str) and ":" in reset) or (
+            isinstance(reset, list) and all(isinstance(x, dict) and isinstance(x.get("tool"), str) for x in reset))
+        if not ok:
+            raise ConfigError(f"{where}.reset: must be 'module:function' or a list of {{tool: <name>, args: {{...}}}}")
 
 
 # -- resolving profiles ----------------------------------------------------------
@@ -218,10 +231,14 @@ def _remote(name: str, spec: dict[str, Any], mode: str, base: Path | None) -> Re
     if cwd and base is not None and not Path(cwd).is_absolute():
         cwd = str((base / cwd).resolve())
     defaults = _virtual(name, spec).tools() if spec.get("component") else None
+    reset = rspec.get("reset") if mode != "real" else None  # a shared remote: section never resets production
+    if isinstance(reset, str):
+        reset = _component_class(reset, f"components.{name}.{mode if mode in spec else 'remote'}.reset")
     return Remote(
         name, command=command, url=rspec.get("url"), env=rspec.get("env"), headers=rspec.get("headers"), cwd=cwd,
         mode=mode, tools=rspec.get("tools"), hide=rspec.get("hide") or (), defaults=defaults,
-        timeout=float(rspec.get("timeout", 60)),
+        timeout=float(rspec.get("timeout", 60)), strip_prefix=rspec.get("strip_prefix"), rename=rspec.get("rename"),
+        reset=reset,
     )
 
 
@@ -297,10 +314,22 @@ def only(env: Any, names: list[str]) -> Any:
 
 
 # -- telling agents how to connect --------------------------------------------------
-def mcp_servers(run: Any, target: str | None = None, *, proxy: bool = False) -> list[dict[str, Any]]:
+def needs_proxy(run: Any) -> bool:
+    """Whether connecting straight to the vendor servers would lose something: the policy, the action log
+    for production calls, or the tool names (a remote that renames its tools)."""
+    remotes = [c for c in run.components.values() if isinstance(c, Remote)]
+    return bool(remotes) and (
+        getattr(run.env, "policy", None) is not None
+        or any(r.mode == "real" or r.strip_prefix or r.rename for r in remotes)
+    )
+
+
+def mcp_servers(run: Any, target: str | None = None, *, proxy: bool | None = None) -> list[dict[str, Any]]:
     """How an agent should connect to each part of the run over MCP. See ``Run.mcp_servers``."""
     comps = list(run.components.values())
     remotes = [c for c in comps if isinstance(c, Remote)]
+    if proxy is None:
+        proxy = needs_proxy(run)
     local = comps if proxy else [c for c in comps if not isinstance(c, Remote)]
     out: list[dict[str, Any]] = []
     if local:
@@ -314,6 +343,9 @@ def mcp_servers(run: Any, target: str | None = None, *, proxy: bool = False) -> 
             raise ValueError(
                 "This environment wasn't loaded from a config file, so agentfixture can't tell how to start it in "
                 "another process. Pass target='module:attribute' (an Env or a function returning one)."
+                + (" (Real or renamed remote components, or a policy, route everything through agentfixture; "
+                   "proxy=False connects straight to the vendor servers instead, without the policy or the log.)"
+                   if len(local) != len([c for c in comps if not isinstance(c, Remote)]) else "")
             )
         if len(local) != len(comps):
             args += ["--only", ",".join(c.name for c in local)]
@@ -322,9 +354,10 @@ def mcp_servers(run: Any, target: str | None = None, *, proxy: bool = False) -> 
         out.append({"name": "agentfixture", "mode": ",".join(modes), "components": [c.name for c in local],
                     "type": "stdio", "command": sys.executable, "args": args})
     if not proxy:
-        if remotes and getattr(run.env, "policy", None) is not None:
-            warnings.warn("Direct connections to sandbox/real MCP servers bypass the policy; use "
-                          "run.mcp_servers(proxy=True) to route them through agentfixture.", stacklevel=3)
+        if needs_proxy(run):
+            warnings.warn("Direct connections to sandbox/real MCP servers bypass the policy and the action log, and "
+                          "show the servers' own tool names; leave proxy unset (or True) to route them through "
+                          "agentfixture.", stacklevel=3)
         for r in remotes:
             out.append({"name": r.name, "mode": r.mode, "components": [r.name], **r.connection()})
     return out

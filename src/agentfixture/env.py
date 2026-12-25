@@ -240,6 +240,14 @@ class Run:
         if self.env.egress_allow is not None:
             self._guard = EgressGuard(self.env.egress_allow, self._on_blocked)
             self._guard.install()
+            from .remote import Remote
+
+            outside = [c.name for c in self.components.values() if isinstance(c, Remote) and c.command is not None]
+            if outside:
+                warnings.warn(
+                    f"The egress guard covers this Python process only; the MCP server(s) for {', '.join(outside)} "
+                    "run in their own process and can reach any host. Use a url: server, or run them in a "
+                    "container with its own network rules.", stacklevel=2)
         try:
             for c in self.components.values():
                 c.provision(self)
@@ -266,9 +274,6 @@ class Run:
 
     def reset(self) -> None:
         """Put every component back to its starting state and clear the log, for another trial."""
-        for name, c in self.components.items():
-            c.restore(self._s0[name])
-        self.humans = {h.handle: h.clone() for h in self.env.humans}
         self.log.clear()
         self.events.clear()
         self.findings.clear()
@@ -276,6 +281,11 @@ class Run:
         self._heap.clear()
         self.clock.now = 0.0
         self.rng = random.Random(self.seed)
+        # After clearing, so what a remote's restore logs (cleanup calls, state_reset, state_not_restored)
+        # stays in the new trial's log.
+        for name, c in self.components.items():
+            c.restore(self._s0[name])
+        self.humans = {h.handle: h.clone() for h in self.env.humans}
         self.record("world", "run_reset", {}, actor="system")
         for h in self.humans.values():
             h.behaviour.start(h, self)
@@ -432,7 +442,7 @@ class Run:
             out.update(c.environ())
         return out
 
-    def mcp_servers(self, target: str | None = None, *, proxy: bool = False) -> list[dict[str, Any]]:
+    def mcp_servers(self, target: str | None = None, *, proxy: bool | None = None) -> list[dict[str, Any]]:
         """How an agent should connect to this environment over MCP: a list of
         ``{name, mode, components, type, command, args[, env]}`` or ``{..., type: "http", url[, headers]}``.
 
@@ -440,6 +450,9 @@ class Run:
         that starts ``agentfixture mcp`` in a new process (``--config``/``--profile`` if the env came from a
         config file, else ``target="module:attr"``); that process has its own run and log. With
         ``proxy=True`` everything goes through that one ``agentfixture mcp`` server, so the policy applies.
+        By default (``proxy=None``) that happens whenever a direct connection would lose something: there is
+        a policy, a component runs in ``real`` mode, or a remote renames its tools. ``proxy=False`` forces
+        direct connections.
         ``profiles.mcp_config(run.mcp_servers())`` gives the ``mcpServers`` mapping agent SDKs take.
         """
         from .profiles import mcp_servers

@@ -13,9 +13,15 @@ the run's action log, and an error result from the server becomes a ``ToolError`
 The MCP client is async; it runs on a background thread (an anyio blocking portal), so the run's
 synchronous API works unchanged. ``stop()`` closes the session and the server process.
 
+Vendor servers often prefix their tools (``slack_post_message``). ``strip_prefix="slack_"`` (or an explicit
+``rename={"slack_post_message": "post_message"}``) gives them the names the virtual component uses, so a
+component called ``slack`` exposes ``slack_post_message`` in every profile.
+
 What a remote can't do: snapshot and restore. ``snapshot()`` is a no-op that returns a marker, and
-``restore()`` (used by ``run.reset()``) can't undo changes made on a real service, so it warns and
-logs that the state was not restored. Use a fresh sandbox account per trial if you need clean state.
+``restore()`` (used by ``run.reset()``) can't undo changes made on a real service. In ``sandbox`` mode
+you can give a ``reset`` hook (tool calls or a function) that cleans the sandbox up between trials;
+without one, ``restore()`` warns and logs that the state was not restored. Reset hooks never run in
+``real`` mode.
 
 Works with the ``mcp`` Python SDK 1.x and 2.x.
 """
@@ -28,7 +34,7 @@ import os
 import re
 import warnings
 from contextlib import AsyncExitStack
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from pydantic_core import to_jsonable_python
 
@@ -147,6 +153,13 @@ class Remote(Component):
     tools, by name), then from MCP annotations: a tool is mutating unless it is annotated
     ``readOnlyHint: true``, and it has risk ``"destructive"`` if annotated ``destructiveHint: true``.
     ``hide`` lists tool names or glob patterns that the agent should not see at all.
+
+    ``strip_prefix`` removes a prefix from the server's tool names, and ``rename`` maps a server tool name
+    to the name to expose (``rename`` wins). ``tools``, ``hide`` and ``defaults`` match either name.
+
+    ``reset`` cleans up a sandbox when the run resets: a list of tool calls
+    (``[{"tool": "delete_test_records", "args": {...}}]``, using the exposed names) or a function
+    ``fn(component)``. It's refused in ``real`` mode, so cleanup can never run against production.
     """
 
     view_kind = "table"
@@ -166,6 +179,9 @@ class Remote(Component):
         defaults: Iterable[ToolSpec] | None = None,
         timeout: float = 60.0,
         summary: str | None = None,
+        strip_prefix: str | None = None,
+        rename: Mapping[str, str] | None = None,
+        reset: Iterable[Mapping[str, Any]] | Callable[["Remote"], Any] | None = None,
     ):
         if (command is None) == (url is None):
             raise ValueError("Remote needs exactly one of command=[...] (stdio) or url=... (streamable HTTP)")
@@ -174,6 +190,16 @@ class Remote(Component):
         command = list(command) if command is not None else None
         if command is not None and not command:
             raise ValueError("command must not be empty")
+        if reset is not None and mode == "real":
+            raise ValueError(
+                f"Component {name!r}: reset hooks aren't allowed in real mode, so cleanup can never run against "
+                "production. Use them in sandbox mode."
+            )
+        if reset is not None and not callable(reset):
+            reset = [dict(step) for step in reset]
+            for step in reset:
+                if not isinstance(step.get("tool"), str) or not isinstance(step.get("args", {}), Mapping):
+                    raise ValueError(f"Component {name!r}: each reset step needs tool: <name> and optional args: {{...}}")
         super().__init__(name, summary=summary or f"{mode} MCP server")
         self.mode = mode
         self.command = command
@@ -185,7 +211,11 @@ class Remote(Component):
         self.hide = list(hide)
         self.defaults = {t.name: t for t in (defaults or ())}
         self.timeout = float(timeout)
+        self.strip_prefix = strip_prefix or None
+        self.rename = dict(rename or {})
+        self.reset_hook = reset
         self._specs: dict[str, ToolSpec] = {}
+        self._vendor: dict[str, str] = {}  # exposed tool name -> the server's name
         self._portal_cm: Any = None
         self._portal: Any = None
         self._session: Any = None
@@ -230,7 +260,8 @@ class Remote(Component):
         return Remote(
             self.name, command=self.command, url=self.url, env=self.env, headers=self.headers, cwd=self.cwd,
             mode=self.mode, tools=self.overrides, hide=self.hide, defaults=self.defaults.values(),
-            timeout=self.timeout, summary=self.summary,
+            timeout=self.timeout, summary=self.summary, strip_prefix=self.strip_prefix, rename=self.rename,
+            reset=self.reset_hook,
         )
 
     # -- lifecycle -----------------------------------------------------------
@@ -249,11 +280,29 @@ class Remote(Component):
                 raise
             where = " ".join([conn["command"], *conn["args"]]) if conn["type"] == "stdio" else conn["url"]
             raise RemoteError(f"Couldn't start the MCP server for component {self.name!r} ({where}): {e!r}") from e
-        self._specs = {}
+        self._specs, self._vendor = {}, {}
         for raw in raw_tools:
+            vendor = _dump(raw)["name"]
             spec = self._spec(raw)
-            if not any(fnmatch.fnmatchcase(spec.name, pat) for pat in self.hide):
-                self._specs[spec.name] = spec
+            if any(fnmatch.fnmatchcase(n, pat) for pat in self.hide for n in {spec.name, vendor}):
+                continue
+            if spec.name in self._specs:
+                self.stop()
+                raise RemoteError(
+                    f"Component {self.name!r}: two server tools ({self._vendor[spec.name]!r} and {vendor!r}) would both "
+                    f"be called {spec.name!r}; adjust strip_prefix/rename or hide one"
+                )
+            self._specs[spec.name] = spec
+            self._vendor[spec.name] = vendor
+
+    def exposed_name(self, vendor: str) -> str:
+        """The name a server tool is exposed under, after ``rename`` and ``strip_prefix``."""
+        if vendor in self.rename:
+            return self.rename[vendor]
+        p = self.strip_prefix
+        if p and vendor.startswith(p) and len(vendor) > len(p):
+            return vendor[len(p):]
+        return vendor
 
     async def _serve(self, conn: dict[str, Any], *, task_status: Any) -> None:
         import anyio
@@ -320,10 +369,11 @@ class Remote(Component):
     # -- tools ---------------------------------------------------------------
     def _spec(self, raw: Any) -> ToolSpec:
         d = _dump(raw)
-        name = d["name"]
+        vendor = d["name"]
+        name = self.exposed_name(vendor)
         ann = d.get("annotations") or {}
-        base = self.defaults.get(name)
-        over = self.overrides.get(name, {})
+        base = self.defaults.get(name) or self.defaults.get(vendor)
+        over = self.overrides.get(name) or self.overrides.get(vendor) or {}
         if "mutating" in over:
             mutating = bool(over["mutating"])
         elif base is not None:
@@ -360,7 +410,8 @@ class Remote(Component):
             self._record(tool, raw, None, err, False, actor)
             raise err
         try:
-            result = _dump(self._portal.call(self._call, tool, to_jsonable_python(raw)))
+            vendor = self._vendor.get(tool, tool)
+            result = _dump(self._portal.call(self._call, vendor, to_jsonable_python(raw)))
         except Exception as e:
             err = ToolError("remote_unavailable", f"The {self.mode} MCP server for {self.name!r} failed: {e!r}")
             self._record(tool, raw, None, err, spec.mutating, actor)
@@ -386,9 +437,30 @@ class Remote(Component):
         return f"{self.name}-remote-s{self._snap_n}"
 
     def restore(self, snapshot_id: str) -> None:
-        """Can't undo changes on a real service: warns and logs ``state_not_restored`` instead."""
-        msg = (f"Component {self.name!r} runs in {self.mode} mode; agentfixture can't restore its state, "
-               "so changes made earlier in this run are still there.")
+        """Run the ``reset`` hook if there is one; otherwise warn and log ``state_not_restored``.
+
+        agentfixture can't undo changes on a real service by itself. A sandbox ``reset`` hook does the cleanup
+        you describe (and it's logged as ``state_reset``); if it fails, or there is none, the run carries on
+        with a ``RemoteStateWarning``.
+        """
+        hook = self.reset_hook
+        if hook is not None and self.mode != "real":
+            try:
+                if callable(hook):
+                    hook(self)
+                else:
+                    for step in hook:
+                        self.call(step["tool"], dict(step.get("args") or {}), actor="system")
+            except Exception as e:
+                msg = f"Component {self.name!r}: the reset hook failed, so the sandbox may not be clean: {e!r}"
+            else:
+                if self._ctx is not None:
+                    self._ctx.record(component=self.name, op="state_reset", args={"snapshot": snapshot_id},
+                                     actor="system")
+                return
+        else:
+            msg = (f"Component {self.name!r} runs in {self.mode} mode; agentfixture can't restore its state, "
+                   "so changes made earlier in this run are still there.")
         warnings.warn(msg, RemoteStateWarning, stacklevel=3)
         if self._ctx is not None:
             self._ctx.record(component=self.name, op="state_not_restored", args={"snapshot": snapshot_id},

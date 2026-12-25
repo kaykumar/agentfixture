@@ -240,9 +240,13 @@ def test_http_remote(monkeypatch):
         with pytest.raises(ToolError) as e:  # unannotated tools count as mutating, so read-only blocks them
             run.call("crm_payments_create_refund", {"charge_id": "ch_1", "amount": 1})
         assert e.value.code == "blocked_by_policy"
+        with pytest.raises(ValueError, match="proxy=False connects straight"):
+            run.mcp_servers()  # real mode + a policy: routed through agentfixture by default
         with pytest.warns(UserWarning, match="bypass the policy"):
-            (entry,) = run.mcp_servers()
+            (entry,) = run.mcp_servers(proxy=False)
         assert entry["type"] == "http" and entry["mode"] == "real"
+        (proxied,) = run.mcp_servers(target="mymod:env")
+        assert proxied["name"] == "agentfixture" and proxied["components"] == ["crm"]
     inner.stop()
 
 
@@ -264,3 +268,39 @@ def test_pagination():
     s = Session()
     assert anyio.run(_list_all_tools, s) == ["a", "b", "c"]
     assert s.calls == [None, "c1", "c2"]
+
+
+def test_strip_prefix_gives_the_virtual_names():
+    r = Remote("payments", command=DEMO, mode="sandbox", strip_prefix="payments_",
+               rename={"teams_post_message": "post_to_teams"}, hide=["world_*", "email_*", "db_*", "bank_*", "teams_*"])
+    with Env.builder("x").with_(r).build().run() as run:
+        names = {t["name"] for t in run.tools(include_world_tools=False)}
+        assert "payments_get_charge" in names and "payments_create_refund" in names
+        assert not any(n.startswith("payments_payments_") for n in names)
+        assert "payments_post_to_teams" not in names  # hidden by the server's own name (teams_*)
+        assert run.call("payments_get_charge", {"charge_id": "ch_77"})["amount"] == "900.00"  # forwarded under the server's name
+        assert run.log[-1].component == "payments" and run.log[-1].op == "get_charge"
+
+
+def test_two_tools_with_the_same_exposed_name_are_refused():
+    r = Remote("p", command=DEMO, rename={"payments_get_charge": "get", "payments_list_charges": "get"})
+    with pytest.raises(RemoteError, match="would both be called 'get'"):
+        Env.builder("x").with_(r).build().run().start()
+
+
+def test_sandbox_reset_steps_run_on_run_reset():
+    r = Remote("acme", command=DEMO, mode="sandbox", strip_prefix="payments_", hide=["world_*"],
+               reset=[{"tool": "teams_list_channels"}])
+    with Env.builder("x").with_(r).build().run() as run:
+        run.call("acme_create_refund", {"charge_id": "ch_77", "amount": 5})
+        run.reset()
+        ops = [(a.actor, a.op) for a in run.log]
+        assert ("system", "teams_list_channels") in ops and ("system", "state_reset") in ops
+        assert ("agent", "create_refund") not in ops  # the old trial's log is gone, the cleanup is kept
+
+
+def test_egress_guard_warns_about_stdio_servers():
+    r = Remote("acme", command=DEMO, mode="sandbox")
+    with pytest.warns(UserWarning, match="egress guard covers this Python process only.*acme"):
+        with Env.builder("x").with_(r).deny_egress().build().run():
+            pass
