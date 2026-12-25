@@ -324,6 +324,8 @@ agentfixture capture --command "npx -y @vendor/mcp-server" -o vendor.tools.json
 agentfixture parity myproject.flavours:crm --against vendor.tools.json   # exit 1 on drift
 ```
 
+Microsoft Teams-compatible chat ships as `agentfixture.flavours.teams:teams_compatible` (illustrative schema, not affiliated with Microsoft).
+
 See [docs/FLAVOURS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/FLAVOURS.md).
 
 ## Adapters for existing emulators

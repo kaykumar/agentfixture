@@ -122,6 +122,60 @@ agentfixture parity agentfixture.flavours.slack:slack_compatible \
     --against src/agentfixture/flavours/schemas/slack.tools.json --exposed
 ```
 
+## Microsoft Teams
+
+`agentfixture.flavours.teams_compatible()` is Microsoft Teams-compatible chat over the `Teams` chat engine,
+with Microsoft Graph-style tools and arguments. Its schema, `agentfixture/flavours/schemas/teams.tools.json`,
+is **illustrative and hand-written**. It isn't the official schema of any server, and the flavour isn't
+affiliated with or endorsed by Microsoft. Pass `schema=` to use one you captured.
+
+| Tool (exposed as `teams_<tool>`) | Engine tool | Arguments |
+|---|---|---|
+| `list_joined_teams` | `list_teams` | |
+| `list_channels` | `list_team_channels` | `team_id` → `team` |
+| `list_channel_messages` | `read_channel` | `team_id` + `channel_id` → `channel`, `top` → `limit` |
+| `get_channel_message` | `get_message` | `team_id` + `channel_id` → `channel`, `message_id` |
+| `send_channel_message` | `post_message` | `team_id` + `channel_id` → `channel`, `content` → `text` |
+| `reply_to_channel_message` | `reply_to_message` | `team_id` + `channel_id` → `channel`, `message_id`, `content` → `text` |
+| `list_chats` | `list_chats` | |
+| `list_chat_messages` | `read_dms` | `chat_id` → `with_person`, `top` → `limit` |
+| `send_chat_message` | `send_dm` | `chat_id` → `to`, `content` → `text` |
+| `list_team_members` | `list_team_members` | `team_id` → `team` |
+| `list_users` | `list_people` | |
+
+Ids are the engine's: a team id is the team's name (`Support`), a channel id is the channel's name in its
+team (`general`), and chat and user ids are handles (`dana`). Results are the engine's, so messages name
+their channel `Support/general`. Replies keep the id of the message they answer (`reply_to`). Group chats,
+reactions and editing aren't offered.
+
+The same component in `sim` and `real` mode:
+
+```yaml
+components:
+  teams:
+    component: agentfixture.flavours.teams:teams_compatible
+    options:
+      teams: {Support: [general, refunds]}
+      members: {Support/refunds: [agent, priya]}    # channel keys are team/channel
+    real:
+      command: [npx, -y, "<a Teams MCP server>"]
+      env: {TEAMS_TOKEN: "${TEAMS_TOKEN}"}
+      strip_prefix: teams_          # the server's teams_send_channel_message becomes send_channel_message
+
+profiles:
+  test: {default: sim}
+  prod: {default: real}
+```
+
+Both profiles expose `teams_send_channel_message` and the other tools under the same names. The built-in
+`teams` component (`component: teams`) is still the plain `Teams` engine; the flavour is referenced by
+`module:attribute`. Check the flavour against a real server before relying on it:
+
+```bash
+agentfixture capture --command "npx -y <a Teams MCP server>" -o teams.tools.json
+agentfixture parity agentfixture.flavours.teams:teams_compatible --against teams.tools.json --exposed
+```
+
 ## Naming
 
 Engines have generic names (`chat`, `crm`, `brokerage`). Flavours are named after the vendor and described as
