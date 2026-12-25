@@ -53,7 +53,7 @@ def build_server(run: Run) -> Server:
         return Server(name, version=__version__, instructions=INSTRUCTIONS,
                       on_list_tools=on_list_tools, on_call_tool=on_call_tool)
 
-    server = Server(name, instructions=INSTRUCTIONS)  # mcp 1.x
+    server = Server(name, version=__version__, instructions=INSTRUCTIONS)  # mcp 1.x
 
     @server.list_tools()
     async def list_tools() -> list[types.Tool]:
