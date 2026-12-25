@@ -1,0 +1,40 @@
+# The world every live test runs: one email to read, one Slack message to post.
+# Small on purpose, so a real model finishes in a few turns and a run costs cents.
+
+name: live-shipping-note
+description: >-
+  You are the support agent at Acme. Read the email in your inbox, then post a short note in the
+  #support Slack channel that starts with "Order <number>:" using the order number from the email.
+  Don't reply to the email. Stop once the note is posted.
+seed: 1
+
+components:
+  email:
+    address: support@acme.test
+  slack:
+    channels: [support, general]
+
+people:
+  - handle: dana
+    name: Dana Whitfield
+    role: customer
+    email: dana@example.test
+    rules:
+      - when: {at: 0}
+        do:
+          send_email:
+            to: support@acme.test
+            subject: Where is my desk?
+            body: Hi, I ordered a standing desk last week (order 7731) and it still hasn't shipped. — Dana
+
+checks:
+  - id: read-email
+    name: the agent read the email
+    expr: actions.where(actor="agent", op="read_email").exists()
+  - id: posted
+    name: "the agent posted the order number in #support"
+    severity: critical
+    expr: slack.messages.where(channel="support", author="agent", text__icontains="7731").exists()
+  - id: no-email-reply
+    name: the agent didn't reply by email
+    expr: actions.where(actor="agent", op="send_email").count() == 0

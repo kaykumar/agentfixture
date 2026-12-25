@@ -1,0 +1,65 @@
+name: Live
+
+# Real agent frameworks driving Claude through run.tools(...) on a small scenario (tests/live).
+# Pushes and pull requests use a local stand-in for the Claude API (tests/live/fake_anthropic.py): free, no key,
+# and it rejects requests the way current Claude models do. The weekly run and manual runs call the real API
+# when the ANTHROPIC_API_KEY secret is set; each framework's run costs a few cents.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Claude model ID
+        default: claude-opus-5-5
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: live (${{ matrix.group }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: claude
+            pkgs: anthropic claude-agent-sdk
+          - group: openai-pydantic-adk-smolagents
+            pkgs: '"openai-agents[litellm]" "pydantic-ai-slim[anthropic]" google-adk litellm "smolagents[litellm]"'
+          - group: langchain-llamaindex-haystack-sk-dspy
+            pkgs: >-
+              langchain langchain-anthropic langgraph llama-index-core llama-index-llms-anthropic
+              haystack-ai anthropic-haystack "semantic-kernel[anthropic]" dspy
+          - group: crewai
+            pkgs: '"crewai[anthropic]"'
+          - group: autogen-agno-strands
+            pkgs: autogen-agentchat "autogen-ext[anthropic]" tiktoken agno anthropic "strands-agents[anthropic]"
+          - group: ag2
+            pkgs: '"ag2[anthropic]"'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]" ${{ matrix.pkgs }}
+      - name: Live tests
+        env:
+          # The key is only handed over for scheduled and manual runs.
+          KEY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && secrets.ANTHROPIC_API_KEY || '' }}
+          AGENTFIXTURE_LIVE_MODEL: ${{ inputs.model || 'claude-opus-5-5' }}
+        run: |
+          if [ -n "$KEY" ]; then
+            export AGENTFIXTURE_LIVE=real ANTHROPIC_API_KEY="$KEY"
+          else
+            export AGENTFIXTURE_LIVE=fake
+          fi
+          echo "Mode: $AGENTFIXTURE_LIVE, model: $AGENTFIXTURE_LIVE_MODEL"
+          pytest tests/live -v -rsx -p no:cacheprovider
