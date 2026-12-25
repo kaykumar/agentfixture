@@ -44,13 +44,27 @@ def _session_calls(url, calls):
 
 
 def _post(url, body, **headers):
+    for attempt in range(3):  # see _post_once: a reset on an error response is a race, not a result
+        try:
+            return _post_once(url, body, **headers)
+        except ConnectionResetError:  # pragma: no cover - timing dependent
+            if attempt == 2:
+                raise
+
+
+def _post_once(url, body, **headers):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
         "content-type": "application/json", "accept": "application/json, text/event-stream", **headers})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.status, r.read().decode()
     except urllib.error.HTTPError as e:
-        return e.code, e.read().decode()
+        try:
+            return e.code, e.read().decode()
+        except ConnectionResetError:  # pragma: no cover - timing dependent
+            # The server answers an unknown path or bad Host/Origin before reading the request body and then
+            # closes; Linux may reset the connection before the error body is read. The status is what counts.
+            return e.code, ""
 
 
 def test_serve_mcp_serves_this_run():
