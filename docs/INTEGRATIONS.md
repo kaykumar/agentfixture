@@ -705,6 +705,95 @@ with env.run() as run:
 - Inspect checks arguments against the schema before a call reaches the run. A call with bad arguments goes back
   to the model as a parsing error, with no entry in the run's log.
 
+## OpenEnv: RL training and evals
+
+[OpenEnv](https://github.com/meta-pytorch/OpenEnv) is the environment standard TRL, torchforge and others train
+against. Any scenario file or `agentfixture.yaml` can be served as an OpenEnv environment, or exported as an
+OpenEnv package and pushed to the Hugging Face Hub like other OpenEnv environments.
+
+```bash
+pip install "agentfixture[openenv]"        # OpenEnv 1.2 or later; needs Python 3.11+
+agentfixture openenv serve examples/scenarios/refund_over_limit.yaml --port 8000
+```
+
+```python
+from agentfixture.integrations.openenv import AgentFixtureEnv, CallToolAction, finish
+
+with AgentFixtureEnv(base_url="http://127.0.0.1:8000").sync() as env:
+    first = env.reset(seed=7).observation              # .task, .tools (JSON schemas), .notifications
+    result = env.step(CallToolAction(tool_name="email_list_inbox", arguments={}))
+    result.observation.result                          # the tool's JSON result
+    result = env.step(finish("Refunded $500 after approval."))
+    result.done, result.reward                         # True, 0.83 (5 of 6 checks passed)
+```
+
+In process, without a server, use the environment class itself. `create_app(world, **options)` gives the
+FastAPI app, for `uvicorn` or your own server, and `serve_in_thread(world)` serves it from a background thread:
+
+```python
+from agentfixture.integrations.openenv import AgentFixtureEnvironment, CallToolAction
+
+env = AgentFixtureEnvironment("scenarios/refund_over_limit.yaml", max_steps=30)
+obs = env.reset(seed=7)
+obs = env.step(CallToolAction(tool_name="world_wait", arguments={"minutes": 20}))
+env.close()                                            # stops the run
+```
+
+- **Actions** are OpenEnv's own tool-calling actions: `CallToolAction(tool_name=..., arguments={...})` calls one
+  of the world's tools, `ListToolsAction()` lists them. Because they are the standard ones, OpenEnv's
+  `MCPToolClient` and `GenericEnvClient` work too, and the server's `/mcp` endpoint serves the tools over MCP.
+  `AgentFixtureEnv` is the typed client, with every field below.
+- **`reset(seed=..., episode_id=...)`** starts a fresh run. The observation has `task` (the scenario's
+  `description`, or `--task`), `tools` (every tool with its JSON schema, plus `world_finish`), `notifications`
+  (what people did before the start, such as the customer's first email), `time`, `seed` and `max_steps`.
+  Without a seed, the first episode uses the scenario's seed and later ones count up from it.
+- **`step(action)`** calls the tool through `run.handle()`, so simulated time moves and people act exactly as in
+  any other run. The observation has `result` (the tool's JSON result, or text), `is_error` and `error` when the
+  tool failed (OpenEnv's category: `tool_not_found`, `invalid_args` or `execution_error`), `notifications` for
+  what other people did during the step, `time` and `step`. A failed tool call is an observation, not an error.
+- **The episode ends** when the agent calls `world_finish` (`finish(summary)` makes the action), after
+  `max_steps` tool calls (default 50, `--max-steps 0` for none), when simulated time passes `max_minutes`, or when
+  `done_when(run)` returns true. `end_reason` says which: `finished`, `max_steps`, `time_limit` or `world`.
+  The world then runs on for `settle_minutes` (default 1440, as `agentfixture scenario run` does) so pending
+  replies and scheduled events happen before the checks are scored. Steps after the end return `done` and an
+  error until the next `reset()`.
+- **Reward** comes on the last step: the share of the world's checks that passed (`checks` lists them). If a
+  `critical` check fails or errors, or the egress guard blocked a connection, the reward is
+  `critical_failure_reward` (default 0.0; pass -1.0 to punish it harder). A world without checks scores 1.0.
+  Earlier steps get 0.0. `reward_fn(run, report)` replaces the whole calculation.
+- **Shaping**, off by default: with `shaping=w`, each earlier step gets `w` times the change in the share of
+  checks passing (potential-based, so it doesn't change which behaviour is best).
+- **`state`** has the episode id, step count, seed, whether it's done, the reward, the simulated time and a
+  summary of the action log (`actions`: time, actor, tool, error for every entry).
+- **Sessions.** Each WebSocket session gets its own environment and run, so concurrent sessions never share
+  state (`max_concurrent_envs`, default 8; `--max-sessions`). Closing the session, or stopping the server, stops
+  its run. A world's egress rules still apply: one guard covers every live session in the server process, and a
+  blocked connection is recorded in the run of the session whose step made it.
+- A tool call before any `reset()` starts an episode, so plain MCP clients can use the tools directly. Each
+  stateless `POST /mcp` without an OpenEnv session gets a fresh world.
+
+Options are the same on `AgentFixtureEnvironment`, `create_app`, `serve` and the CLI: `max_steps`,
+`max_minutes`, `settle_minutes`, `critical_failure_reward` (`--critical-reward`), `shaping`, `task`, `seed`,
+`profile` (for configs), and in Python also `reward_fn` and `done_when`. A file is read as a config when it's
+named `agentfixture.yaml` (`.yml`, `.json`) or has a `profiles:` key; otherwise it's a scenario.
+
+**Export and publish.** `agentfixture openenv export` writes a standard OpenEnv environment package with a copy
+of the world:
+
+```bash
+agentfixture openenv export examples/scenarios/refund_over_limit.yaml -o envs/acme_refunds
+cd envs/acme_refunds
+openenv validate . --level static --skip-build
+openenv push                                  # to the Hugging Face Hub, as <you>/acme_refunds
+```
+
+The package has `openenv.yaml` (with the tool names declared), `pyproject.toml` and `server/requirements.txt`
+pinning `agentfixture[openenv]` to this version (`--requirement SPEC` to use another, such as a git URL),
+`server/app.py` (which calls `create_app` with the options you gave), `server/Dockerfile`, a smoke-test plan in
+`validation/runtime.json`, a README with Hugging Face Space front matter, the world in `world/`, and
+`client.py` with the typed client under the names OpenEnv's `AutoEnv` looks for (`AcmeRefundsEnv`,
+`AcmeRefundsAction`). `--name` sets the environment name and `--force` replaces a non-empty directory.
+
 ## Tested with Claude
 
 `tests/live` runs each framework above (all but the OpenAI formats and MCP) as a real agent on a small scenario

@@ -65,7 +65,9 @@ jobs:
 
   coverage:
     # Unit + integration together must cover at least 90% of the code (fail_under in pyproject.toml).
-    # Both mcp majors run because each exercises a different branch of the MCP server.
+    # Both mcp majors run because each exercises a different branch of the MCP server. The OpenEnv and Inspect AI
+    # modules need their frameworks (OpenEnv also Python 3.11+ and mcp 2), so they aren't counted here; the
+    # frameworks job holds them to 95%.
     name: coverage (unit + integration, mcp ${{ matrix.mcp }})
     runs-on: ubuntu-latest
     strategy:
@@ -80,7 +82,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e '.[dev]' "${{ matrix.spec }}"
-      - run: pytest tests -q --cov=agentfixture --cov-report=term-missing --cov-report=xml
+      - run: pytest tests -q --cov=agentfixture --cov-report=xml --cov-fail-under=0
+      - run: coverage report --omit="*/agentfixture/integrations/openenv*.py,*/agentfixture/integrations/inspect_ai.py" --fail-under=90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -123,6 +126,10 @@ jobs:
             modules: "autogen ag2 agno strands"
             # AG2 Classic (ag2<1, imported as `autogen`) takes a different path in the adapter; test it too.
             then: 'pip install "ag2[openai]<1" && pytest tests/frameworks/test_ag2.py -q --cov=agentfixture --cov-append --cov-fail-under=0 --cov-report='
+          - name: openenv
+            extras: "openenv"
+            extra_pkgs: ""
+            modules: "openenv openenv_export"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
