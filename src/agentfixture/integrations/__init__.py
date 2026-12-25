@@ -43,6 +43,8 @@ FRAMEWORKS: dict[str, str] = {
     "ag2": ".ag2:tools",
     "agno": ".agno:tools",
     "strands": ".strands:tools",
+    "inspect-ai": ".inspect_ai:tools",
+    "inspect": ".inspect_ai:tools",
 }
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")
