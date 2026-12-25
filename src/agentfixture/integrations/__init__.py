@@ -22,7 +22,15 @@ from ._common import AgentTool, agent_tools, args_model
 __all__ = ["FRAMEWORKS", "AgentTool", "agent_tools", "args_model", "available", "tools_for"]
 
 # format name -> "module:function". Module paths starting with "." are relative to this package.
-FRAMEWORKS: dict[str, str] = {}
+FRAMEWORKS: dict[str, str] = {
+    "langchain": ".langchain:tools",
+    "langgraph": ".langchain:tools",
+    "llamaindex": ".llamaindex:tools",
+    "llama-index": ".llamaindex:tools",
+    "haystack": ".haystack:tools",
+    "semantic-kernel": ".semantic_kernel:tools",
+    "dspy": ".dspy:tools",
+}
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")
 
