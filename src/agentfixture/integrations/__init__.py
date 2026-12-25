@@ -26,6 +26,11 @@ FRAMEWORKS: dict[str, str] = {
     "mcp": ".mcp:tools",
     "claude-agent-sdk": ".claude_agent_sdk:tools",
     "anthropic-tool-runner": ".anthropic_tool_runner:tools",
+    "openai-agents": ".openai_agents:tools",
+    "openai-responses": ".openai_responses:tools",
+    "pydantic-ai": ".pydantic_ai:tools",
+    "google-adk": ".google_adk:tools",
+    "smolagents": ".smolagents:tools",
 }
 
 BUILTIN_FORMATS = ("anthropic", "openai", "raw")
