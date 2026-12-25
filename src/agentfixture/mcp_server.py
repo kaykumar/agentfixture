@@ -19,6 +19,7 @@ from mcp.server.stdio import stdio_server
 
 from . import __version__
 from .env import Env, Run
+from .integrations._common import run_lock
 
 INSTRUCTIONS = (
     "These tools belong to a simulated environment made with agentfixture. Nothing you do here reaches real "
@@ -34,7 +35,8 @@ def _tool_list(run: Run) -> list[types.Tool]:
 
 
 def _result(run: Run, name: str, arguments: dict[str, Any] | None) -> types.CallToolResult:
-    res = run.handle(name, arguments or {})
+    with run_lock(run):  # run.serve_mcp() serves from another thread than the agent's own code
+        res = run.handle(name, arguments or {})
     return types.CallToolResult(content=[types.TextContent(type="text", text=res.content)], isError=res.is_error)
 
 

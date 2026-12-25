@@ -225,6 +225,9 @@ agentfixture mcp myproject.envs:support_env --report run.jsonl
 `support_env` can be an `Env` or a function that returns one. When the server stops, the report goes to
 stderr, and to the `--report` file if you gave one.
 
+`agentfixture connect claude-code` (or `cursor`, `vscode`, `claude-desktop`) adds it to the client's MCP config
+with no code, and `run.serve_mcp()` serves the run you hold over HTTP. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
+
 **In tests.** A run is just an object, so pytest works as is:
 
 ```python

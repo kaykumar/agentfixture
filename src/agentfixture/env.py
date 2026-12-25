@@ -211,6 +211,7 @@ class Run:
         self._started = False
         self._index: dict[str, tuple[str, str]] = {}
         self.listeners: list[Callable[[Action], None]] = []  # called with every new action (Env Studio live view)
+        self._mcp_http: Any = None  # run.serve_mcp()'s server, stopped by stop()
         self._index_tools()
 
     def _index_tools(self) -> None:
@@ -263,6 +264,9 @@ class Run:
         return self
 
     def stop(self) -> None:
+        if self._mcp_http is not None:
+            self._mcp_http.stop()
+            self._mcp_http = None
         for c in self.components.values():
             try:
                 c.stop()
@@ -448,6 +452,19 @@ class Run:
         for c in self.components.values():
             out.update(c.environ())
         return out
+
+    def serve_mcp(self, host: str = "127.0.0.1", port: int = 0) -> str:
+        """Serve this run's tools over MCP (streamable HTTP) from a background thread and return the URL,
+        ``http://127.0.0.1:<port>/mcp``. Calls land in this run's log, checks and policy. Calling it again
+        returns the same URL; ``stop()`` stops the server. Needs ``mcp`` 1.8 or later.
+        ``run.tools("mcp")`` gives the same server as ``{"type": "http", "url": ...}``.
+        """
+        if self._mcp_http is None or not self._mcp_http.running:
+            from .mcp_http import MCPHTTPServer
+
+            self.start()
+            self._mcp_http = MCPHTTPServer(self, host, port).start()
+        return self._mcp_http.url
 
     def mcp_servers(self, target: str | None = None, *, proxy: bool | None = None) -> list[dict[str, Any]]:
         """How an agent should connect to this environment over MCP: a list of
