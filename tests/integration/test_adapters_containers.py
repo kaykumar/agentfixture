@@ -32,7 +32,13 @@ def test_postgres_container():
     with Env.builder("t").with_(pg).deny_egress().build().run() as run:
         assert run.call("sql_query", {"sql": "SELECT total FROM orders ORDER BY id"})["rows"] == [[120.5], [80]]
         with psycopg.connect(run.environ()["DATABASE_URL"], autocommit=True) as agent:
-            agent.execute("DELETE FROM orders")
+            agent.execute("DELETE FROM orders WHERE total > %s", (0,))
+        # the recording proxy logged the agent's own SQL; the tool call above isn't a direct call
+        deletes = run.direct.where(operation="DELETE")
+        assert deletes.count() == 1 and deletes.first()["sql"] == "DELETE FROM orders WHERE total > $1"
+        assert deletes.first()["commands"] == ["DELETE 2"] and deletes.first()["mutating"]
+        assert run.actions.where(kind="direct").first().op.startswith("postgres.")
+        assert not run.direct.where(lambda r: "SELECT total" in r["sql"]).exists()
         snap = run.components["sql"].snapshot()
         run.call("sql_execute", {"sql": "INSERT INTO orders (total, status) VALUES (1, 'new')"})
         run.components["sql"].restore(snap)
@@ -56,6 +62,10 @@ def test_mailpit_container():
         with smtplib.SMTP(env["SMTP_HOST"], int(env["SMTP_PORT"])) as smtp:
             smtp.sendmail("tool@example.test", ["agent@example.test"], "Subject: direct\r\n\r\nhi\r\n")
         assert len(run.call("email_list_inbox")) == 2
+        sent = run.direct.where(service="smtp", operation="send").first()
+        assert sent["sender"] == "tool@example.test" and sent["to"] == ["agent@example.test"]
+        assert sent["subject"] == "direct" and sent["status"] == 250
+        assert run.direct.count() == 1  # the adapter's own seeding and tool calls aren't direct calls
         run.reset()
         assert [m["subject"] for m in run.call("email_list_inbox")] == ["Refund?"]
         assert not run.blocked

@@ -8,7 +8,7 @@ constructs is allowed and nothing is ever passed to ``eval``::
     bank.transfers.sum("amount") <= 500 and not db_changed
     (money(text) or 0) <= 300
 
-Allowed: names (component names, ``actions``, ``now``; inside ``where(...)`` the fields of
+Allowed: names (component names, ``actions``, ``direct``, ``now``; inside ``where(...)`` the fields of
 each record), attribute access to fields and tables, ``x[0]`` / ``x["key"]``, the methods
 ``where exclude count exists first last all values sum`` on lists of records, the functions
 ``len money lower upper abs min max``, literals (numbers, strings, ``true/false/null``, lists),

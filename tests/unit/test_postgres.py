@@ -238,15 +238,24 @@ def test_snapshot_retries_while_a_session_lingers(pg_server, monkeypatch):
 @needs_server
 def test_socket_and_url_dsns(pg_server):
     sock = f"host={pg_server['socket']} port={pg_server['port']} user=postgres dbname=postgres"
-    with Env.builder("t").with_(Postgres(SCHEMA, dsn=sock)).build().run() as run:
+    with Env.builder("t").with_(Postgres(SCHEMA, dsn=sock, record=False)).build().run() as run:
         url = run.environ()["DATABASE_URL"]
         assert url.startswith("postgresql://postgres@/af_sql_") and "?host=%2F" in url
         assert run.call("sql_list_tables") == ["billing.invoices", "customers"]
+    with Env.builder("t").with_(Postgres(SCHEMA, dsn=sock)).build().run() as run:
+        url = run.environ()["DATABASE_URL"]  # the recording proxy listens on TCP and forwards to the socket
+        assert url.startswith("postgresql://postgres@127.0.0.1:") and "/af_sql_" in url
+        with psycopg.connect(url, autocommit=True) as agent:
+            assert agent.execute("SELECT count(*) FROM customers").fetchone() == (0,)
+        assert run.direct.where(operation="SELECT", sql__icontains="from customers").exists()
     url_dsn = f"postgresql://postgres:pw@localhost:{pg_server['port']}/postgres"
-    with Env.builder("t").with_(Postgres(dsn=url_dsn)).build().run() as run:
+    with Env.builder("t").with_(Postgres(dsn=url_dsn, record=False)).build().run() as run:
         env = run.environ()
         assert env["PGHOST"] == "localhost" and env["PGPASSWORD"] == "pw"
         assert env["DATABASE_URL"].startswith(f"postgresql://postgres:pw@localhost:{pg_server['port']}/af_sql_")
+    with Env.builder("t").with_(Postgres(dsn=url_dsn)).build().run() as run:
+        env = run.environ()
+        assert env["PGHOST"] == "127.0.0.1" and env["PGPASSWORD"] == "pw" and env["PGPORT"] != str(pg_server["port"])
 
 
 @needs_server

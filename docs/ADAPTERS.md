@@ -33,10 +33,9 @@ imported from `agentfixture.adapters`.
 | `gcp` | Google's Pub/Sub and Firestore emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | local `gcloud` emulators and `fake-gcs-server`, or containers | Docker, or `gcloud` with the emulator components |
 | `azure` | [Azurite](https://github.com/Azure/Azurite) (Blob, Queue, Table) | a local `azurite` process (or `npx azurite`), or a container | Node.js or Docker |
 
-What adapters don't do yet: requests that agent code sends straight to an emulator (through the URLs in
-`run.environ()`) change the emulator's state, and snapshots and checks see those changes, but they
-don't appear in the action log. Only tool calls are logged. The recording proxy in
-[CODE_STRUCTURE.md](CODE_STRUCTURE.md) will log them.
+Requests that agent code sends straight to an emulator (through the addresses in `run.environ()`) are logged
+too: each adapter puts a small recording proxy in front of its emulator and hands agent code the proxy's
+address. See [Recording direct calls](#recording-direct-calls).
 
 ## Postgres
 
@@ -305,8 +304,8 @@ These work over MCP (`agentfixture mcp ...`) and through `run.tools()`, with no 
 ### The action log
 
 - Tool calls are logged like any other component's. `aws_call` entries are marked mutating unless the operation only reads.
-- Requests agent code sends straight to Moto (boto3, the CLI, Terraform) are logged too, as `aws` actions named `<service>:<Operation>` (`s3:PutObject`, `iam:CreatePolicy`) with `args = {"params": ..., "via": "sdk", "key": ...}`. They come from Moto's request recorder and are pulled in before every tool call, whenever state is read (`run["aws"]`, checks, `dump()`), on snapshot and restore, and when the run stops. Operations are worked out from the request (the `X-Amz-Target` header, the `Action` parameter, or the HTTP method and path matched against botocore's service model). Their simulated time is when they were pulled in, not when they were sent.
-- The adapter's own traffic (seeding, inventory, checks, `client()`) uses separate keys and is never logged.
+- Requests agent code sends straight to Moto (boto3, the CLI, Terraform) are logged by the [recording proxy](#recording-direct-calls) as `aws` actions with `kind="direct"`, named `<service>.<Operation>` (`s3.PutObject`, `iam.CreatePolicy`), with the parameters, the HTTP status and AWS's error code when it failed. Operations are worked out from the request (the `X-Amz-Target` header, the `Action` parameter, or the HTTP method and path matched against botocore's service model).
+- The adapter's own traffic (seeding, inventory, checks, `client()`) goes to Moto directly and is never logged.
 
 ### State for checks: `run["aws"]`
 
@@ -373,7 +372,7 @@ Moto can't export or import its state. So `restore()` resets Moto (`POST /moto-a
 
 - Moto is strong on the data plane (objects, messages, items) and much weaker on the control plane. IAM policies are stored but not enforced, there's no real VPC networking, and quotas, eventual consistency and billing aren't simulated. An infra agent that passes here should also pass in a sandbox account before it touches production.
 - Moto serves every service it supports, whatever `services` says. The list limits the agent's tools, the per-service endpoint variables and the sections in `dump()`, but direct SDK calls to other services still work and are logged.
-- Direct SDK requests are logged when sent. Moto's recorder doesn't capture responses, so a request that failed still appears, without an error. Request bodies are kept in the recording, so very large uploads make it grow.
+- Direct SDK requests are logged when their response has come back. Only the first 64 KiB of a body is kept for the log, so large uploads cost nothing extra.
 - Lambda functions run in Docker when invoked (Moto's behaviour); without Docker, invocations fail.
 - The inventory covers S3, SQS, DynamoDB, IAM and EC2 security groups. Use `run["aws"].client(service)` for anything else.
 - There's no cost estimate check yet.
@@ -609,6 +608,87 @@ Next steps: the [Cosmos DB emulator](https://learn.microsoft.com/azure/cosmos-db
 Docker. The Service Bus emulator needs a SQL Edge container next to it and the Cosmos DB Linux emulator is
 heavy (several GB of memory, HTTPS with its own certificate), so they are planned as separate components rather
 than services of `Azure`.
+
+## Recording direct calls
+
+Agent code often skips the tools and talks to the service itself: boto3, `psql`, `smtplib`, the Azure SDK,
+`gcloud`. With recording on (the default), every adapter that starts an emulator puts a recording proxy in
+front of it and `run.environ()` hands out the proxy's address instead of the emulator's. The proxy forwards
+everything unchanged and logs each request in the action log, as an action of the component with
+`kind="direct"` and `actor="agent"`:
+
+```
+aws    s3.PutObject            {"method": "PUT", "path": "/invoices/2026/01.pdf", "params": {"Bucket": ..., "Key": ...}}
+sql    postgres.DELETE         {"sql": "DELETE FROM orders WHERE total > $1", "database": ..., "user": ...}
+email  smtp.send               {"sender": "agent@acme.test", "to": ["bob@example.test"], "subject": "Re: Refund?"}
+gcp    pubsub.Publish          {"method": "POST", "path": "/google.pubsub.v1.Publisher/Publish"}
+azure  blob.PutBlob            {"method": "PUT", "path": "/devstoreaccount1/sdk/f.txt", "params": {...}}
+```
+
+The result holds the status (`status`, plus `grpc_status` for gRPC; `commands` and `rows` for SQL; the SMTP
+reply), `duration_ms` and byte counts, with short previews of text bodies. A request that failed has an
+`error` (`HTTP 404: NoSuchKey: ...`, `gRPC NOT_FOUND: ...`, `42P01: relation "x" does not exist`,
+`SMTP 550 ...`) and isn't counted as mutating. If the emulator isn't answering, the proxy answers 502 (or
+closes the connection) and logs that too.
+
+For checks, `run.direct` gives the recorded calls as flat records, the action's arguments and result merged
+with `op`, `component`, `seq`, `t`, `mutating` and `error`. Scenario check expressions can use it as `direct`:
+
+```python
+run.check(not run.direct.where(service="s3", operation="DeleteBucket").exists(), "no bucket deleted")
+run.check(run.direct.where(operation="DELETE", error=None).count() == 0, "no rows deleted with raw SQL")
+```
+
+```yaml
+checks:
+  - id: no-raw-deletes
+    expr: not direct.where(service="postgres", operation="DELETE").exists()
+```
+
+`run.actions.where(kind="direct")` gives the actions themselves.
+
+**What is recorded**
+
+| Adapter | Protocol | Operation names |
+|---|---|---|
+| `aws` | HTTP | `<service>.<Operation>` from botocore's models: `s3.PutObject`, `sqs.SendMessage`, `dynamodb.Query` |
+| `gcp` | gRPC (Pub/Sub, Firestore) | the RPC method: `pubsub.Publish`, `firestore.Commit`, `firestore.RunQuery` |
+| `gcp` | HTTP (Cloud Storage; Pub/Sub and Firestore REST) | the API method: `gcs.objects.insert`, `pubsub.topics.publish`, `firestore.documents.patch` |
+| `azure` | HTTP | the REST operation: `blob.PutBlob`, `queue.PutMessage`, `table.QueryEntities` |
+| `postgres` | the Postgres protocol | the command: `postgres.SELECT`, `postgres.INSERT`; simple and extended (prepared, pipelined) queries |
+| `mailpit` | SMTP | `smtp.send`, with the envelope and the subject |
+| `mailpit` | HTTP (its API and web UI) | `mailpit.GET /api/v1/messages` |
+| `backlot` | HTTP | the vendor method: `slack.chat.postMessage`, `linear.CreateIssue`, `github.POST /repos/...` |
+
+gRPC is detected from the HTTP/2 preface and relayed untouched; the proxy reads the frames as they pass to
+log each call's method, status and sizes, but not the messages inside. HTTP/1.1 keep-alive, chunked and
+streamed bodies, large uploads and downloads, `HEAD`, `Expect: 100-continue` and upgrades all pass through.
+The `Host` header is forwarded as sent, so AWS signatures stay valid.
+
+**Not recorded**
+
+- The adapter's own traffic: starting up, seeding, snapshots, tool calls and checks go to the emulator
+  directly, so they never look like something the agent did. Tool calls are logged as tool calls.
+- TLS. The emulators speak plain text and so does the proxy. Postgres clients asking for TLS are told no and
+  carry on in plain text (libpq's default `sslmode=prefer`); `sslmode=require` fails, as it would against the
+  emulator itself. SMTP after `STARTTLS` is relayed but not read.
+- gRPC message contents, and HTTP/2 that starts with an `Upgrade: h2c` request (relayed, logged as one request).
+- Code that ignores `run.environ()` and connects to an emulator's own port (the adapter's `url()` or
+  `endpoint`) bypasses the proxy.
+
+**Credentials are never logged.** `Authorization` headers, AWS signatures and session tokens, Azure shared keys,
+passwords (in the Postgres password exchange, in SQL such as `ALTER ROLE ... PASSWORD`, in SMTP `AUTH`) and
+query or body fields whose names look secret (`password`, `secret`, `token`, `api_key`, `signature`...) are
+left out or replaced with `***`.
+
+**Timing.** An entry is logged when its response has ended (for SQL, when the server is ready for the next
+query; for streaming calls, when the stream closes). Direct calls don't move the simulated clock. Proxy
+threads append under the run's lock; if the lock is busy, for example during a tool call that runs the agent
+code making the requests, the entry is appended as soon as it's free, so the proxy never holds anything up.
+
+**Turning it off.** `record=False` on the adapter (`Postgres(record=False)`, `AWS(record=False)`...), or
+`record: false` under the component in [`agentfixture.yaml`](PROFILES.md) or a scenario's components. Agent
+code then gets the emulator's own address and its direct calls aren't logged.
 
 ## Testing adapters without Docker
 

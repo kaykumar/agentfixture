@@ -170,6 +170,7 @@ def test_load_errors(tmp_path):
     ({"components": {"x": 3}}, "component name or a mapping"),
     ({"components": {"x": {"component": "teams", "optons": {}}}}, "unknown key"),
     ({"components": {"x": {"options": [1]}}}, "options: must be a mapping"),
+    ({"components": {"x": {"record": "no"}}}, "record: must be true or false"),
     ({"components": {"x": {"sandbox": "npx thing"}}}, "must be a mapping with command"),
     ({"components": {"x": {"sandbox": {"command": ["a"], "token": "t"}}}}, "unknown key"),
     ({"components": {"x": {"sandbox": {"command": ["a"], "url": "http://h"}}}}, "exactly one"),
@@ -192,6 +193,8 @@ def test_build_errors():
         build_env({"components": {"payments": {"options": {"colour": "red"}}}})
     with pytest.raises(ConfigError, match="didn't make a Component"):
         build_env({"components": {"x": "builtins:dict"}})
+    with pytest.raises(ConfigError, match="payments.record: 'payments' has no recording proxy"):
+        build_env({"components": {"payments": {"record": False}}})
     with pytest.raises(ConfigError, match="no sandbox: .* section"):
         build_env({"components": {"payments": None}, "profiles": {"s": {"default": "sandbox"}}}, "s")
     with pytest.raises(ConfigError, match="only a remote"):
@@ -400,3 +403,15 @@ def test_needs_proxy():
     assert needs_proxy(run_with(Remote("crm", command=["s"], rename={"a": "b"})))
     assert needs_proxy(run_with(Remote("crm", command=["s"]), policy=Policy().deny("x_*")))
     assert not needs_proxy(run_with(Payments(), policy=Policy().deny("x_*")))  # nothing remote to bypass
+
+
+def test_record_false_reaches_the_adapter():
+    from agentfixture.adapters import Mailpit
+
+    env = build_env({"components": {"email": {"component": "agentfixture.adapters:Mailpit", "record": False,
+                                              "options": {"inbox": []}}}})
+    comp = env.components[0]
+    assert isinstance(comp, Mailpit) and comp.record is False
+    env = build_env({"components": {"email": {"component": "agentfixture.adapters:Mailpit"}}})
+    comp = env.components[0]
+    assert comp.record is True

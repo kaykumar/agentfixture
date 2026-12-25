@@ -127,6 +127,8 @@ class Action:
     error: str | None
     mutating: bool
     actor: str | None                 # "agent", "human:priya", "live:sam", "system", "guard"
+    kind: str = "tool"                # "tool", or "direct": a request agent code sent straight to an emulator,
+                                      # logged by the adapter's recording proxy (see ADAPTERS.md)
 
 class Component(Protocol):
     name: str                         # "slack"

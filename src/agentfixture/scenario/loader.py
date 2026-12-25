@@ -15,8 +15,8 @@ from .expr import LITERAL_NAMES, Expr, ExprError, compile_expr
 from .model import ScenarioSpec
 
 YAML_HINT = "Reading YAML scenarios needs PyYAML: pip install 'agentfixture[yaml]' (JSON scenarios work without it)"
-RESERVED_NAMES = {"actions", "now", *LITERAL_NAMES}
-CHECK_NAMES = ("actions", "now")
+RESERVED_NAMES = {"actions", "direct", "now", *LITERAL_NAMES}
+CHECK_NAMES = ("actions", "direct", "now")
 _COMPONENT_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 
 Loc = tuple[Any, ...]

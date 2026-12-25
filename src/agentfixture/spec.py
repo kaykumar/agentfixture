@@ -15,7 +15,8 @@ SPEC_VERSION = "0.1"
 
 @dataclass
 class Action:
-    """One entry in the run's action log: a single tool call by anyone."""
+    """One entry in the run's action log: a single tool call by anyone, or (``kind="direct"``) a request agent code
+    sent straight to an emulator, recorded by the adapter's proxy (see ``agentfixture.recorder``)."""
 
     seq: int
     t: float  # simulated seconds since the run started
@@ -26,6 +27,7 @@ class Action:
     error: str | None = None
     mutating: bool = False
     actor: str = "agent"  # "agent", "human:<handle>", "system", "guard"
+    kind: str = "tool"  # "tool" (tool calls and world events) or "direct" (recorded by an adapter's proxy)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

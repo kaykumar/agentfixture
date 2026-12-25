@@ -11,6 +11,10 @@ fake-gcs-server for Cloud Storage.
 Agent code reaches the emulators through the standard ``*_EMULATOR_HOST`` variables in ``run.environ()``.
 Agents without SDK code use the ``pubsub_*``, ``firestore_*`` and ``gcs_*`` tools, which call the emulators'
 REST APIs (standard library only).
+
+With ``record=True`` (the default) those variables name recording proxies, so what agent code does is in the
+action log too: REST requests (``gcp.gcs.objects.insert``, ``gcp.pubsub.topics.publish``) and the client
+libraries' gRPC calls (``gcp.pubsub.Publish``, ``gcp.firestore.Commit``).
 """
 
 from __future__ import annotations
@@ -24,6 +28,7 @@ from urllib.parse import quote, urlencode
 
 from ..sdk.component import State, ToolError, tool
 from . import _cloud
+from ..recorder import summaries
 from ._cloud import Backend, CheckSet, CloudComponent, PortContainer, Response, SessionProcess, find_adapter, http
 from ._cloud import host_port, tool_error
 
@@ -107,12 +112,14 @@ class GCP(CloudComponent):
     def __init__(self, services: Sequence[str] = ("pubsub", "firestore", "gcs"), project: str = "sim-project",
                  name: str | None = None, *, seed: Mapping[str, Any] | None = None, backend: str = "auto",
                  endpoints: Mapping[str, str] | None = None, commands: Mapping[str, Sequence[str]] | None = None,
-                 images: Mapping[str, str] | None = None, startup_timeout: float = 120.0):
+                 images: Mapping[str, str] | None = None, startup_timeout: float = 120.0, record: bool = True):
         """``services``: any of "pubsub", "firestore", "gcs". ``backend``: "auto" (local tools if installed,
         else Docker), "local" (``gcloud`` emulators and a ``fake-gcs-server`` binary) or "docker".
         ``commands``: run an emulator yourself, e.g. ``{"pubsub": ["cloud-pubsub-emulator", "--port={port}"]}``
-        (``{port}`` is filled with a free port). ``endpoints``: use emulators that are already running, e.g.
+        (``{port}`` is filled with a free port; ``{public_port}`` with the port agent code reaches it on, for
+        fake-gcs-server's ``-public-host`` and ``-external-url``). ``endpoints``: use emulators that are already running, e.g.
         ``{"pubsub": "127.0.0.1:8085"}``. ``images``: override the Docker images ("emulators", "gcs").
+        ``record``: hand agent code recording proxies, so its requests are in the action log (default on).
 
         ``seed`` creates the starting world::
 
@@ -121,7 +128,7 @@ class GCP(CloudComponent):
              "buckets": {"invoices": {"public": False, "objects": {"2026/01.txt": "..."}}}}
         """
         super().__init__(services, name, seed=seed, backend=backend, endpoints=endpoints,
-                         startup_timeout=startup_timeout)
+                         startup_timeout=startup_timeout, record=record)
         if not _PROJECT_RE.match(project):
             raise ValueError(f"project {project!r} isn't a valid Google Cloud project id (6-30 lowercase letters, "
                              "digits and hyphens)")
@@ -137,6 +144,16 @@ class GCP(CloudComponent):
         self._seed_pending = False
 
     # -- starting the emulators --------------------------------------------
+    def _summarizer(self, service: str) -> summaries.Summarizer:
+        return summaries.gcs if service == "gcs" else summaries.google_rest(service)
+
+    def _gcs_public(self) -> tuple[str, str]:
+        """fake-gcs-server's ``-public-host`` and ``-external-url``: the recording proxy when there is one, so
+        the URLs it hands out (media links, resumable upload sessions) lead back through it."""
+        proxy = self._proxy_for("gcs")
+        port = str(proxy.port) if proxy is not None else "{port}"
+        return f"127.0.0.1:{port}", f"http://127.0.0.1:{port}"
+
     def _local_command(self, service: str) -> list[str] | None:
         if service in ("pubsub", "firestore"):
             gcloud = _cloud.which("gcloud")
@@ -147,14 +164,16 @@ class GCP(CloudComponent):
         binary = _cloud.which("fake-gcs-server")
         if binary is None:
             return None
+        public_host, external = self._gcs_public()
         return [*binary, "-scheme", "http", "-host", "127.0.0.1", "-port", "{port}", "-backend", "memory",
-                "-public-host", "127.0.0.1:{port}", "-external-url", "http://127.0.0.1:{port}", "-log-level", "warn"]
+                "-public-host", public_host, "-external-url", external, "-log-level", "warn"]
 
     def _container(self, service: str) -> PortContainer:
         cport = CONTAINER_PORTS[service]
         if service == "gcs":
-            cmd = ["-scheme", "http", "-port", str(cport), "-backend", "memory", "-public-host", "127.0.0.1:{port}",
-                   "-external-url", "http://127.0.0.1:{port}", "-log-level", "warn"]
+            public_host, external = self._gcs_public()
+            cmd = ["-scheme", "http", "-port", str(cport), "-backend", "memory", "-public-host", public_host,
+                   "-external-url", external, "-log-level", "warn"]
             return PortContainer(self.images["gcs"], {"port": cport}, command=cmd, timeout=self.startup_timeout)
         verb = ["beta", "emulators", "pubsub"] if service == "pubsub" else ["emulators", "firestore"]
         cmd = ["gcloud", *verb, "start", f"--project={self.project}", f"--host-port=0.0.0.0:{cport}"]
@@ -169,7 +188,9 @@ class GCP(CloudComponent):
         assert self._tmp is not None
         log = os.path.join(self._tmp, f"{service}.log")
         if service in self.commands:
-            return Backend(service, proc=SessionProcess(self.commands[service], log=log, timeout=self.startup_timeout),
+            public = self._gcs_public()[0].rsplit(":", 1)[1] if service == "gcs" else "{port}"
+            argv = [a.replace("{public_port}", public) for a in self.commands[service]]
+            return Backend(service, proc=SessionProcess(argv, log=log, timeout=self.startup_timeout),
                            how="local", url_of=url_of)
         cmd = None if self.backend == "docker" else self._local_command(service)
         if cmd is not None:
@@ -187,7 +208,8 @@ class GCP(CloudComponent):
         os.makedirs(os.path.join(self._tmp, "gcloud"), exist_ok=True)  # an empty gcloud config: no stored logins
 
     def environ(self) -> dict[str, str]:
-        """``PUBSUB_EMULATOR_HOST``, ``FIRESTORE_EMULATOR_HOST``, ``STORAGE_EMULATOR_HOST`` and the project.
+        """``PUBSUB_EMULATOR_HOST``, ``FIRESTORE_EMULATOR_HOST``, ``STORAGE_EMULATOR_HOST`` (the recording proxies
+        when ``record`` is on) and the project.
 
         It also hides every real Google login on this machine: ``CLOUDSDK_CONFIG`` is an empty directory (no
         gcloud accounts or application default credentials), ``GOOGLE_APPLICATION_CREDENTIALS`` names a file
@@ -202,11 +224,11 @@ class GCP(CloudComponent):
                "CLOUDSDK_CONFIG": os.path.join(self._tmp, "gcloud"),
                "GOOGLE_APPLICATION_CREDENTIALS": os.path.join(self._tmp, NO_CREDENTIALS), "NO_GCE_CHECK": "True"}
         if "pubsub" in self._backends:
-            out.update(PUBSUB_EMULATOR_HOST=host_port(self.url("pubsub")), PUBSUB_PROJECT_ID=p)
+            out.update(PUBSUB_EMULATOR_HOST=host_port(self.agent_url("pubsub")), PUBSUB_PROJECT_ID=p)
         if "firestore" in self._backends:
-            out["FIRESTORE_EMULATOR_HOST"] = host_port(self.url("firestore"))
+            out["FIRESTORE_EMULATOR_HOST"] = host_port(self.agent_url("firestore"))
         if "gcs" in self._backends:
-            out["STORAGE_EMULATOR_HOST"] = self.url("gcs")
+            out["STORAGE_EMULATOR_HOST"] = self.agent_url("gcs")
         return out
 
     # -- REST --------------------------------------------------------------

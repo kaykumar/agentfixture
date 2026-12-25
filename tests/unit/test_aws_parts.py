@@ -138,7 +138,7 @@ def test_construction_and_defaults(monkeypatch):
     assert {t.name for t in a.tools()} == {"call", "read", "operations", "inventory"}
     assert next(t for t in a.tools() if t.name == "call").mutating
     # not running yet: nothing to wire, nothing to read
-    assert a.environ() == {} and a.dump() == {} and a.describe() == [] and a.sync() == 0
+    assert a.environ() == {} and a.dump() == {} and a.describe() == [] and a.agent_endpoint is None
     assert a.state().buckets.count() == 0
     with pytest.raises(RuntimeError, match="Start the run"):
         a.terraform_overrides()

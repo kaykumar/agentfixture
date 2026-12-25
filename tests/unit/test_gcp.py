@@ -413,6 +413,10 @@ def test_tools_inventory_environ_and_checks(standins):
     states, endpoints = standins
     env = Env.builder("g").with_(GCP(endpoints=endpoints, seed=SEED)).deny_egress().build()
     with env.run() as run:
+        e = run.environ()  # agent code gets recording proxies in front of the emulators
+        assert e["PUBSUB_EMULATOR_HOST"] != endpoints["pubsub"] and e["FIRESTORE_EMULATOR_HOST"].startswith("127.0.0.1:")
+        assert e["STORAGE_EMULATOR_HOST"] == run.components["gcp"].agent_url("gcs") != "http://" + endpoints["gcs"]
+    with Env.builder("g").with_(GCP(endpoints=endpoints, record=False)).build().run() as run:
         e = run.environ()
         assert e["PUBSUB_EMULATOR_HOST"] == endpoints["pubsub"] and e["FIRESTORE_EMULATOR_HOST"] == endpoints["firestore"]
         assert e["STORAGE_EMULATOR_HOST"] == "http://" + endpoints["gcs"]
@@ -632,14 +636,14 @@ def test_gcloud_and_fake_gcs_server_on_path(bin_dir, tmp_path):
         assert comp.describe()[0] == "emulators: pubsub (local), firestore (local), gcs (local)"
         run.call("gcp_firestore_set", {"collection": "c", "doc_id": "d", "data": {}})
         urls = [comp.url(s) for s in HANDLERS]
+        public = comp.agent_url("gcs").rsplit(":", 1)[1]  # fake-gcs-server hands out the recording proxy's URLs
     assert all(_gone(u) for u in urls), "a gcloud child process outlived the run"
     logged = [json.loads(x) for x in (tmp_path / "args.log").read_text().splitlines()]
     flat = [" ".join(a) for a in logged]
     assert any("beta emulators pubsub start --project=my-sim-project --host-port=127.0.0.1:" in f for f in flat)
     assert any("emulators firestore start --project=my-sim-project" in f for f in flat)
     gcs = next(a for a in logged if a[1] == "gcs")
-    port = gcs[2]
-    assert f"-public-host 127.0.0.1:{port} -external-url http://127.0.0.1:{port}" in " ".join(gcs)
+    assert f"-public-host 127.0.0.1:{public} -external-url http://127.0.0.1:{public}" in " ".join(gcs)
     assert "-backend memory" in " ".join(gcs)
 
 
@@ -678,7 +682,7 @@ def test_docker_backend_uses_the_images_and_fills_ports(bin_dir, tmp_path):
         comp = run.components["gcp"]
         assert comp.describe()[0] == "emulators: pubsub (docker), firestore (docker), gcs (docker)"
         run.call("gcp_gcs_create_bucket", {"name": "from-docker"})
-        gcs_port = comp.url("gcs").rsplit(":", 1)[1]
+        gcs_port = comp.agent_url("gcs").rsplit(":", 1)[1]
     text = log.read_text()
     assert (f"{gcpmod.EMULATORS_IMAGE} gcloud beta emulators pubsub start --project=sim-project "
             "--host-port=0.0.0.0:8085") in text

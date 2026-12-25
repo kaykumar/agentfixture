@@ -127,7 +127,7 @@ conformance(brokerage, flavours="all")   # lifecycle, snapshot/restore, action l
 
 ### 3.3 Wrapper component
 
-Wrapped emulators don't produce our action log themselves. **The core's recording proxy does it for them.** Every request the agent sends to the emulator already passes through the proxy, so the wrapper only has to say how to name each request:
+Wrapped emulators don't produce our action log themselves. **The core's recording proxy does it for them.** Every request the agent sends to the emulator already passes through the proxy, so the wrapper only has to say how to name each request. (The proxy ships in `agentfixture.recorder` and the built-in adapters use it; the `Wrapper` helper below is still a sketch.)
 
 ```python
 from agentfixture_sdk import Wrapper, Container, Op

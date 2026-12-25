@@ -82,3 +82,11 @@ def test_client_libraries_use_the_emulator_variables():
         inv = run["gcp"]
         assert inv.documents.where(collection="sdk", id="d1").first()["data"] == {"a": 1}
         assert inv.objects.where(bucket="sdk-bucket", name="x.txt", size=4).exists()
+        # gRPC (Pub/Sub, Firestore) and REST (Cloud Storage) calls all went through the recording proxies
+        ops = {(r["service"], r["operation"]) for r in run.direct}
+        assert {("pubsub", "CreateTopic"), ("pubsub", "CreateSubscription"), ("pubsub", "Publish"),
+                ("firestore", "Commit"), ("gcs", "buckets.insert"), ("gcs", "objects.insert")} <= ops
+        publish = run.direct.where(operation="Publish").first()
+        assert publish["protocol"] == "grpc" and publish["grpc_status"] == 0 and publish["mutating"]
+        assert publish["path"] == "/google.pubsub.v1.Publisher/Publish"
+        assert not run.direct.where(operation="Pull").exists()  # the gcp_pubsub_pull tool isn't a direct call

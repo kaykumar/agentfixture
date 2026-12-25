@@ -6,6 +6,10 @@ Mailpit's REST API (``/api/v1/messages``, ``/api/v1/message/{ID}``), so agent co
 itself (``SMTP_HOST``/``SMTP_PORT`` from ``run.environ()``) lands in the same mailboxes.
 
 Snapshots are the list of message ids; ``restore()`` deletes every message that arrived since.
+
+With ``record=True`` (the default) agent code gets the addresses of recording proxies, so mail it sends over
+SMTP (``email.smtp.send``, with sender, recipients and subject) and its calls to Mailpit's API are in the
+action log too.
 """
 
 from __future__ import annotations
@@ -21,6 +25,7 @@ from email.message import EmailMessage
 from email.utils import format_datetime
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..recorder import Recorder, summaries
 from ..sdk import Component, State, ToolError, tool
 from ..spec import Action
 from .runtime import Container, Process, Service, ServiceError
@@ -39,9 +44,10 @@ class Mailpit(Component):
     def __init__(self, address: str = "agent@example.test", *, name: str = "email", image: str = "axllent/mailpit:v1.35.1",
                  mailboxes: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
                  inbox: Iterable[Mapping[str, Any]] = (), binary: str | Sequence[str] | None = None,
-                 timeout: float = 60.0, docker: str = "docker", **kw: Any):
+                 timeout: float = 60.0, docker: str = "docker", record: bool = True, **kw: Any):
         super().__init__(name, **kw)
         self.address = address.lower()
+        self.record = record  # log what agent code sends over SMTP and asks Mailpit's API, through recording proxies
         self.image = image
         self.binary = [binary] if isinstance(binary, str) else (list(binary) if binary else None)
         self.timeout = timeout
@@ -65,6 +71,8 @@ class Mailpit(Component):
         self._snap_ids: dict[str, list[str]] = {}
         self._at: dict[str, float] = {}  # Mailpit id -> simulated time, for mail sent through this component
         self._final: dict[str, Any] | None = None
+        self._recorder: Recorder | None = None
+        self._proxies: dict[str, Any] = {}
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "Mailpit":
         import copy
@@ -104,6 +112,12 @@ class Mailpit(Component):
         for m in self.seeds:
             self._send(s, sender=m["sender"].lower(), to=m["to"].lower(), subject=m.get("subject", ""),
                        body=m.get("body", ""))
+        if self.record:
+            ports = self._service.ports
+            self._recorder = Recorder(ctx, self.name)
+            self._proxies = {"smtp": self._recorder.smtp(("127.0.0.1", ports["smtp"])),
+                             "http": self._recorder.http(f"http://127.0.0.1:{ports['http']}", "mailpit",
+                                                         summaries.generic("mailpit"))}
 
     @staticmethod
     def _ready(port: int) -> bool:
@@ -115,6 +129,9 @@ class Mailpit(Component):
 
     def stop(self) -> None:
         """Keep a copy of the final mailboxes (for reports) and stop the server."""
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
         if self._service is not None:
             if self._service.running:
                 try:
@@ -127,11 +144,13 @@ class Mailpit(Component):
             self._final = final
 
     def environ(self) -> dict[str, str]:
-        """``SMTP_HOST``/``SMTP_PORT`` for sending, ``MAILPIT_URL``/``MAILPIT_API_URL`` for reading."""
+        """``SMTP_HOST``/``SMTP_PORT`` for sending, ``MAILPIT_URL``/``MAILPIT_API_URL`` for reading (the recording
+        proxies' addresses when ``record`` is on)."""
         if self._service is None:
             return {}
-        url = f"http://127.0.0.1:{self._service.ports['http']}"
-        return {"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(self._service.ports["smtp"]),
+        smtp = self._proxies["smtp"].port if self._proxies else self._service.ports["smtp"]
+        url = self._proxies["http"].url if self._proxies else f"http://127.0.0.1:{self._service.ports['http']}"
+        return {"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(smtp),
                 "MAILPIT_URL": url, "MAILPIT_API_URL": f"{url}/api/v1"}
 
     # -- Mailpit's REST API --------------------------------------------------

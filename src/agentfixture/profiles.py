@@ -37,7 +37,7 @@ MODES = ("sim", "sandbox", "real")
 TOP_KEYS = {"name", "components", "profiles", "egress", "credentials", "policy", "tick"}
 SETTING_KEYS = {"egress", "credentials", "policy", "tick"}
 PROFILE_KEYS = {"default"} | SETTING_KEYS
-COMPONENT_KEYS = {"component", "options", "sandbox", "real", "remote"}
+COMPONENT_KEYS = {"component", "options", "record", "sandbox", "real", "remote"}
 REMOTE_KEYS = {"command", "url", "env", "headers", "cwd", "tools", "hide", "timeout", "strip_prefix", "rename", "reset"}
 
 
@@ -101,6 +101,9 @@ def _validate(data: dict[str, Any]) -> None:
             raise ConfigError(f"{where}: unknown key(s) {sorted(bad)}; expected {sorted(COMPONENT_KEYS)}")
         if "options" in spec and not isinstance(spec["options"] or {}, dict):
             raise ConfigError(f"{where}.options: must be a mapping of constructor arguments")
+        if "record" in spec and not isinstance(spec["record"], bool):
+            raise ConfigError(f"{where}.record: must be true or false (whether the recording proxy logs agent "
+                              "code's direct calls)")
         for mode in ("sandbox", "real", "remote"):
             if mode in spec:
                 _validate_remote(spec[mode], f"{where}.{mode}")
@@ -208,9 +211,15 @@ def _component_class(ref: str, where: str) -> Any:
 def _virtual(name: str, spec: dict[str, Any]) -> Component:
     where = f"components.{name}"
     factory = _component_class(spec.get("component") or name, where)
+    options = dict(spec.get("options") or {})
+    if "record" in spec:
+        options["record"] = spec["record"]
     try:
-        comp = factory(name=name, **(spec.get("options") or {}))
+        comp = factory(name=name, **options)
     except TypeError as e:
+        if "record" in spec and "record" in str(e):
+            raise ConfigError(f"{where}.record: {spec.get('component') or name!r} has no recording proxy "
+                              "(only adapters that start emulators do)") from None
         raise ConfigError(f"{where}.options: {e}") from None
     if not isinstance(comp, Component):
         raise ConfigError(f"{where}: {spec.get('component') or name!r} didn't make a Component (got {type(comp).__name__})")

@@ -8,6 +8,9 @@ Snapshots are template databases: ``snapshot()`` copies the working database wit
 ``CREATE DATABASE <snap> TEMPLATE <work>`` and ``restore()`` drops the working database and copies the
 snapshot back. Agent code that connects through ``DATABASE_URL`` is disconnected while that happens.
 
+Agent code reaches the database through a recording proxy (``record=True``, the default), so every
+statement it runs over ``DATABASE_URL`` is in the action log too (``sql.postgres.INSERT`` and so on).
+
 Needs the psycopg driver: ``pip install 'agentfixture[postgres]'``.
 """
 
@@ -23,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlsplit
 
+from ..recorder import Recorder
 from ..sdk import Component, State, ToolError, tool
 from .runtime import Container
 
@@ -112,7 +116,7 @@ class Postgres(Component):
     def __init__(self, schema: str | os.PathLike[str] = "", seed: str | os.PathLike[str] = "", *, name: str = "sql",
                  image: str = "postgres:16-alpine", dsn: str | None = None, allow_writes: bool = False,
                  seed_sql: str | None = None, user: str = "postgres", password: str = "ae_fake_postgres",
-                 timeout: float = 60.0, docker: str = "docker", **kw: Any):
+                 timeout: float = 60.0, docker: str = "docker", record: bool = True, **kw: Any):
         super().__init__(name, **kw)
         if dsn is not None and not is_local_dsn(dsn):
             raise ValueError(
@@ -128,6 +132,7 @@ class Postgres(Component):
         self.password = password
         self.timeout = timeout
         self.docker = docker
+        self.record = record  # log what agent code runs over DATABASE_URL, through a recording proxy
         self.examples = self.examples or [("list_tables", {})]
         self._reset_handles()
 
@@ -140,6 +145,8 @@ class Postgres(Component):
         self._snaps: dict[str, str] = {}
         self._final: dict[str, Any] | None = None
         self._last_mutating: bool | None = None
+        self._recorder: Recorder | None = None
+        self._proxy: Any = None
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "Postgres":
         import copy
@@ -179,6 +186,11 @@ class Postgres(Component):
                 self._conn.execute(self.seed_sql)
         except pg.Error as e:
             raise ValueError(f"Postgres {self.name!r}: schema or seed failed: {e}") from e
+        if self.record:
+            info = self._conn.info
+            host, port = str(info.host or "localhost"), int(info.port or 5432)
+            self._recorder = Recorder(ctx, self.name)
+            self._proxy = self._recorder.postgres(f"{host}/.s.PGSQL.{port}" if host.startswith("/") else (host, port))
 
     def _container_dsn(self, c: Container) -> str:
         return (f"host=127.0.0.1 port={c.ports['pg']} user={self.user} password={self.password} "
@@ -243,6 +255,8 @@ class Postgres(Component):
 
     def stop(self) -> None:
         """Keep a copy of the final state (for reports), drop this run's databases and stop the server."""
+        if self._recorder is not None:
+            self._recorder.stop()
         if self._conn is not None:
             try:
                 self._final = self.dump()
@@ -265,12 +279,15 @@ class Postgres(Component):
             self._final = final
 
     def environ(self) -> dict[str, str]:
-        """``DATABASE_URL`` and the libpq ``PG*`` variables for this run's database."""
+        """``DATABASE_URL`` and the libpq ``PG*`` variables for this run's database (through the recording proxy
+        when ``record`` is on)."""
         if not self._work:
             return {}
         info = _psycopg().conninfo.conninfo_to_dict(self._work_dsn())
         host = str(info.get("host") or "localhost")
         port = str(info.get("port") or "5432")
+        if self._proxy is not None:
+            host, port = self._proxy.host, str(self._proxy.port)
         user = str(info.get("user") or os.environ.get("USER", "postgres"))
         password = str(info.get("password") or "")
         auth = quote(user, safe="") + (":" + quote(password, safe="") if password else "")

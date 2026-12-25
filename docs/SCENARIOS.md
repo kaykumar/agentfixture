@@ -220,6 +220,7 @@ with the line and column.
 |---|---|
 | component tables | `payments.refunds`, `teams.messages`, `email.emails`, `bank.transfers` |
 | `actions` (the action log) and `now` (simulated seconds) | `actions.where(component="email", op="send_email")` |
+| `direct`: requests agent code sent straight to an adapter's emulator ([recorded by its proxy](ADAPTERS.md#recording-direct-calls)) | `direct.where(service="s3", operation="DeleteObject").count() == 0` |
 | `.where(...)` / `.exclude(...)` with lookups | `.where(amount__gt=300, status="succeeded")`, `.where(error__isnull=True)` |
 | `.where(...)` with a condition on fields | `.where(amount > 300 and "desk" in lower(reason))` |
 | `.count() .exists() .first() .last() .all() .values("f") .sum("f")` | `.count()` and `.exists()` also work without `()` |
@@ -280,7 +281,7 @@ Every problem found is reported at once, with the file, line and path:
 ```text
 refund.yaml: 2 problems
   refund.yaml:41: people[1].rules[0].do[0]: unknown key 'replyy'. Did you mean 'reply'? Expected one of: reply, post, send_dm, send_email, call
-  refund.yaml:88: checks[2].expr: Unknown name 'paymnts'. Did you mean 'payments'? Known names: actions, bank, db, email, now, payments, teams (at column 1)
+  refund.yaml:88: checks[2].expr: Unknown name 'paymnts'. Did you mean 'payments'? Known names: actions, bank, db, direct, email, now, payments, teams (at column 1)
 ```
 
 Line numbers come from YAML files; JSON errors give the path only (and the line for JSON syntax errors).
