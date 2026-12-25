@@ -22,9 +22,25 @@ class ServiceError(RuntimeError):
 
 def free_port() -> int:
     """A TCP port on 127.0.0.1 that is free right now."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
+    return free_ports(1)[0]
+
+
+def free_ports(n: int) -> list[int]:
+    """``n`` different TCP ports on 127.0.0.1 that are free right now.
+
+    All the sockets stay open until every port is chosen, so the OS can't hand out the same port twice
+    (calling ``free_port()`` n times can).
+    """
+    socks = []
+    try:
+        for _ in range(n):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            socks.append(s)
+            s.bind(("127.0.0.1", 0))
+        return [int(s.getsockname()[1]) for s in socks]
+    finally:
+        for s in socks:
+            s.close()
 
 
 def wait_for_port(port: int, host: str = "127.0.0.1", timeout: float = 30.0,
@@ -97,7 +113,7 @@ class Process(Service):
     def start(self) -> "Process":
         if self._proc is not None:
             return self
-        self.ports = {n: free_port() for n in self.port_names}
+        self.ports = dict(zip(self.port_names, free_ports(len(self.port_names)), strict=True))
         argv = [a.format(**self.ports) for a in self.argv]
         # stderr goes to a temporary file, not a pipe: a chatty emulator would block once a pipe's buffer filled
         self._log = tempfile.TemporaryFile()
@@ -176,7 +192,7 @@ class Container(Service):
     def start(self) -> "Container":
         if self._id is not None:
             return self
-        self.ports = {n: free_port() for n in self.container_ports}
+        self.ports = dict(zip(self.container_ports, free_ports(len(self.container_ports)), strict=True))
         args = ["run", "-d", "--rm", "--name", self.name, "--label", "agentfixture=1"]
         for n, cp in self.container_ports.items():
             args += ["-p", f"127.0.0.1:{self.ports[n]}:{cp}"]

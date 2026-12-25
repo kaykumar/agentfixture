@@ -123,3 +123,12 @@ def test_chatty_process_does_not_block_on_stderr():
     with p:
         assert p.running
         assert p._stderr().endswith("x")
+
+
+def test_free_ports_are_distinct():
+    from agentfixture.adapters.runtime import free_ports
+
+    for _ in range(50):
+        ports = free_ports(5)
+        assert len(set(ports)) == 5 and all(1024 < p < 65536 for p in ports)
+    assert free_ports(0) == []

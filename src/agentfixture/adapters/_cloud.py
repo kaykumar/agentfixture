@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from ..sdk.component import Component, ToolError
 from ..sdk.query import Query
 from ..spec import ViewSpec
-from .runtime import Container, Process, Service, ServiceError, docker_available, free_port, wait_for_port
+from .runtime import Container, Process, Service, ServiceError, docker_available, free_ports, wait_for_port
 
 # urllib honours HTTP(S)_PROXY; emulators are always local, so never send their traffic through a proxy.
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -129,7 +129,7 @@ class SessionProcess(Process):
     def start(self) -> "SessionProcess":
         if self._proc is not None:
             return self
-        self.ports = {n: free_port() for n in self.port_names}
+        self.ports = dict(zip(self.port_names, free_ports(len(self.port_names)), strict=True))
         argv = [a.format(**self.ports) for a in self.argv]
         self._log_fh = open(self.log, "ab")
         try:
