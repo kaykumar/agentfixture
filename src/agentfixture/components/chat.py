@@ -27,6 +27,7 @@ class Message(Resource):
     text: str
     mentions: list[str] = []
     at: float = 0.0
+    reply_to: str | None = None  # the channel message this one answers, if any
 
 
 class Chat(Component):
@@ -93,7 +94,19 @@ class Chat(Component):
             out["channel"] = m.channel
         else:
             out["to"] = m.to
+        if m.reply_to:
+            out["reply_to"] = m.reply_to
         return out
+
+    def _post(self, s: State, ch: Channel, text: str, reply_to: str | None = None) -> dict[str, Any]:
+        """Add a channel message by ``s.who`` and emit ``chat.message``. Engines that thread pass ``reply_to``."""
+        if not text.strip():
+            raise ToolError("empty_message", "Message text can't be empty.")
+        mentions = self._mentions(text, s)
+        msg = s.add(Message(channel=ch.id, author=s.who, text=text, mentions=mentions, at=s.now, reply_to=reply_to))
+        extra = {"reply_to": reply_to} if reply_to else {}
+        s.emit("chat.message", channel=ch.id, author=s.who, text=text, mentions=mentions, message_id=msg.id, **extra)
+        return self._out(s, msg)
 
     # -- tools -----------------------------------------------------------------
     @tool
@@ -116,13 +129,7 @@ class Chat(Component):
     @tool(mutating=True)
     def post_message(self, s: State, channel: str, text: str) -> dict[str, Any]:
         """Post a message to a channel. Mention people with @handle to notify them (see list_people)."""
-        ch = self._channel(s, channel)
-        if not text.strip():
-            raise ToolError("empty_message", "Message text can't be empty.")
-        mentions = self._mentions(text, s)
-        msg = s.add(Message(channel=ch.id, author=s.who, text=text, mentions=mentions, at=s.now))
-        s.emit("chat.message", channel=ch.id, author=s.who, text=text, mentions=mentions, message_id=msg.id)
-        return self._out(s, msg)
+        return self._post(s, self._channel(s, channel), text)
 
     @tool(mutating=True)
     def send_dm(self, s: State, to: str, text: str) -> dict[str, Any]:

@@ -4,5 +4,6 @@ Each one is described as "compatible with" the vendor and isn't affiliated with 
 """
 
 from .slack import slack_compatible
+from .teams import teams_compatible
 
-__all__ = ["slack_compatible"]
+__all__ = ["slack_compatible", "teams_compatible"]

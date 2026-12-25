@@ -1,0 +1,119 @@
+{
+  "_note": "Illustrative, hand-written tool schema in the style of a Microsoft Teams (Microsoft Graph) MCP server. It is not the official schema of any server and is not affiliated with or endorsed by Microsoft. Capture a real one with `agentfixture capture`.",
+  "tools": [
+    {
+      "name": "teams_list_joined_teams",
+      "description": "List the teams you are a member of.",
+      "inputSchema": {"type": "object", "properties": {}}
+    },
+    {
+      "name": "teams_list_channels",
+      "description": "List the channels of a team that you are a member of.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."}
+        },
+        "required": ["team_id"]
+      }
+    },
+    {
+      "name": "teams_list_channel_messages",
+      "description": "List the most recent messages in a channel, oldest first. Replies are included and carry the id of the message they reply to.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."},
+          "channel_id": {"type": "string", "description": "The id of the channel."},
+          "top": {"type": "integer", "description": "How many messages to return (default 20)."}
+        },
+        "required": ["team_id", "channel_id"]
+      }
+    },
+    {
+      "name": "teams_get_channel_message",
+      "description": "Get one message in a channel, with its replies.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."},
+          "channel_id": {"type": "string", "description": "The id of the channel."},
+          "message_id": {"type": "string", "description": "The id of the message."}
+        },
+        "required": ["team_id", "channel_id", "message_id"]
+      }
+    },
+    {
+      "name": "teams_send_channel_message",
+      "description": "Send a new message to a channel. Mention people with @handle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."},
+          "channel_id": {"type": "string", "description": "The id of the channel."},
+          "content": {"type": "string", "description": "The message text."}
+        },
+        "required": ["team_id", "channel_id", "content"]
+      }
+    },
+    {
+      "name": "teams_reply_to_channel_message",
+      "description": "Reply to a message in a channel. Mention people with @handle.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."},
+          "channel_id": {"type": "string", "description": "The id of the channel."},
+          "message_id": {"type": "string", "description": "The id of the message to reply to."},
+          "content": {"type": "string", "description": "The reply text."}
+        },
+        "required": ["team_id", "channel_id", "message_id", "content"]
+      }
+    },
+    {
+      "name": "teams_list_chats",
+      "description": "List your one-on-one chats, with the number of messages in each.",
+      "inputSchema": {"type": "object", "properties": {}}
+    },
+    {
+      "name": "teams_list_chat_messages",
+      "description": "List the most recent messages in a one-on-one chat, oldest first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {"type": "string", "description": "The id of the chat."},
+          "top": {"type": "integer", "description": "How many messages to return (default 20)."}
+        },
+        "required": ["chat_id"]
+      }
+    },
+    {
+      "name": "teams_send_chat_message",
+      "description": "Send a message in a one-on-one chat. Starts the chat if there isn't one yet.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {"type": "string", "description": "The id of the chat: the other person's user id."},
+          "content": {"type": "string", "description": "The message text."}
+        },
+        "required": ["chat_id", "content"]
+      }
+    },
+    {
+      "name": "teams_list_team_members",
+      "description": "List the members of a team with their user ids, names and roles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "team_id": {"type": "string", "description": "The id of the team."}
+        },
+        "required": ["team_id"]
+      }
+    },
+    {
+      "name": "teams_list_users",
+      "description": "List the people in the organization with their user ids, names and roles.",
+      "inputSchema": {"type": "object", "properties": {}}
+    }
+  ]
+}
