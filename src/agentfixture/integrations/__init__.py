@@ -1,0 +1,57 @@
+"""Hand a run's tools to any agent framework in one line.
+
+    with env.run() as run:
+        tools = run.tools("langchain")          # or "crewai", "claude-agent-sdk", "openai-agents", ...
+
+Every adapter calls the same live run, so the action log, checks, the policy and simulated people work exactly
+as they do with ``run.handle()``. Adapters import their framework only when used, so agentfixture itself keeps
+a single dependency. ``agentfixture.integrations.available()`` lists them.
+
+Third-party packages can add a framework through the ``agentfixture.integrations`` entry-point group
+(``name = "package.module:function"``); the function takes ``(run, *, include_world_tools=True, **options)``.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from importlib.metadata import entry_points
+from typing import Any
+
+from ._common import AgentTool, agent_tools, args_model
+
+__all__ = ["FRAMEWORKS", "AgentTool", "agent_tools", "args_model", "available", "tools_for"]
+
+# format name -> "module:function". Module paths starting with "." are relative to this package.
+FRAMEWORKS: dict[str, str] = {}
+
+BUILTIN_FORMATS = ("anthropic", "openai", "raw")
+
+
+def _normalise(name: str) -> str:
+    return name.strip().lower().replace("_", "-").replace(" ", "-")
+
+
+def _registry() -> dict[str, str]:
+    found = dict(FRAMEWORKS)
+    for ep in entry_points(group="agentfixture.integrations"):
+        found.setdefault(_normalise(ep.name), ep.value)
+    return found
+
+
+def available() -> list[str]:
+    """Every format ``run.tools()`` accepts: the built-in ones and each framework adapter."""
+    return [*BUILTIN_FORMATS, *sorted(_registry())]
+
+
+def tools_for(run: Any, framework: str, *, include_world_tools: bool = True, **options: Any) -> Any:
+    """The run's tools in ``framework``'s own shape. Same as ``run.tools(framework)``."""
+    key = _normalise(framework)
+    target = _registry().get(key)
+    if target is None:
+        raise ValueError(f"Unknown format {framework!r}. Available: {', '.join(available())}")
+    module, _, attr = target.partition(":")
+    try:
+        fn = getattr(import_module(module, __name__) if module.startswith(".") else import_module(module), attr)
+    except ImportError as e:
+        raise ImportError(f"run.tools({framework!r}) needs that framework installed: {e}") from e
+    return fn(run, include_world_tools=include_world_tools, **options)

@@ -292,11 +292,18 @@ class Run:
         self.advance(0)
 
     # -- the agent's side --------------------------------------------------
-    def tools(self, format: str = "anthropic", *, include_world_tools: bool = True) -> list[dict[str, Any]]:
-        """Every tool in the environment, ready to hand to a model.
+    def tools(self, format: str = "anthropic", *, include_world_tools: bool = True, **options: Any) -> Any:
+        """Every tool in the environment, ready to hand to a model or an agent framework.
 
-        ``format`` is ``"anthropic"`` (Messages API tools), ``"openai"`` (function tools) or ``"raw"``.
+        ``format`` is ``"anthropic"`` (Messages API tools), ``"openai"`` (function tools), ``"raw"``, or an agent
+        framework (``"langchain"``, ``"crewai"``, ``"claude-agent-sdk"``...: see
+        ``agentfixture.integrations.available()``), in which case you get that framework's own tool objects,
+        already wired to this run. ``options`` go to the framework adapter.
         """
+        if format not in ("anthropic", "openai", "raw"):
+            from .integrations import tools_for
+
+            return tools_for(self, format, include_world_tools=include_world_tools, **options)
         specs: list[dict[str, Any]] = []
         for c in self.components.values():
             for t in c.tools():
@@ -310,7 +317,7 @@ class Run:
                 {"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["input_schema"]}}
                 for s in specs
             ]
-        raise ValueError("format must be 'anthropic', 'openai' or 'raw'")
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def call(self, name: str, args: dict[str, Any] | None = None) -> Any:
         """Call a tool as the agent: ``run.call("payments_create_refund", {...})``. Raises ToolError on failure."""
