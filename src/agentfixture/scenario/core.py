@@ -28,18 +28,20 @@ class _System:
 
 
 def check_scope(run: Run) -> Scope:
-    """Names a check expression can use: every component, ``actions`` and ``now``."""
+    """Names a check expression can use: every component, ``actions``, ``direct`` and ``now``."""
 
     def lookup(name: str) -> Any:
         if name == "actions":
             return run.actions
+        if name == "direct":
+            return run.direct
         if name == "now":
             return run.clock.now
         if name in run.components:
             return run[name]
         raise KeyError(name)
 
-    return Scope(lookup, lambda n: n in ("actions", "now") or n in run.components)
+    return Scope(lookup, lambda n: n in ("actions", "direct", "now") or n in run.components)
 
 
 def event_scope(event: Event) -> Scope:

@@ -569,7 +569,8 @@ def test_deepcopy_gives_a_fresh_unstarted_copy(standin):
         live = run.components["azure"]
         clone = copy.deepcopy(live)
         assert clone.environ() == {} and not clone.running and clone.tool_names() == live.tool_names()
-        assert live.environ()["AZURE_STORAGE_CONNECTION_STRING"].endswith(f"QueueEndpoint={endpoints['queue']};")
+        assert live.environ()["AZURE_STORAGE_CONNECTION_STRING"].endswith(f"QueueEndpoint={live.agent_url('queue')};")
+        assert live.agent_url("queue") != endpoints["queue"] and live.agent_url("queue").endswith("/devstoreaccount1")
         assert live.view().options["services"] == ["queue"]
 
 

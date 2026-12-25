@@ -50,6 +50,13 @@ WORLD_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+def direct_record(a: Action) -> dict[str, Any]:
+    """A ``kind="direct"`` action as one flat record (its args and result merged), for checks."""
+    out: dict[str, Any] = {**(a.args or {}), **(a.result if isinstance(a.result, dict) else {})}
+    out.update(seq=a.seq, t=a.t, component=a.component, op=a.op, actor=a.actor, mutating=a.mutating, error=a.error)
+    return out
+
+
 class SimClock:
     def __init__(self, start: datetime):
         self.start = start
@@ -418,8 +425,9 @@ class Run:
         error: str | None = None,
         mutating: bool = False,
         actor: str = "agent",
+        kind: str = "tool",
     ) -> Action:
-        a = Action(len(self.log) + 1, self.now, component, op, args, result, error, mutating, actor)
+        a = Action(len(self.log) + 1, self.now, component, op, args, result, error, mutating, actor, kind)
         self._append(a)
         return a
 
@@ -532,6 +540,17 @@ class Run:
     @property
     def actions(self) -> Query:
         return Query(self.log)
+
+    @property
+    def direct(self) -> Query:
+        """Requests agent code sent straight to an emulator (boto3, psycopg, smtplib, REST...), recorded by the
+        adapters' proxies, as flat records: ``run.direct.where(service="s3", operation="PutObject").count()``.
+
+        Each record has ``seq``, ``t``, ``component``, ``op``, ``service``, ``operation``, ``mutating``, ``error``,
+        the request summary (``method``, ``path``, ``params``; ``sql`` for Postgres; ``sender``/``to``/``subject``
+        for SMTP) and the outcome (``status``, ``duration_ms``...). See docs/ADAPTERS.md, "Recording".
+        """
+        return Query(direct_record(a) for a in self.log if a.kind == "direct")
 
     def check(self, condition: Any, name: str | None = None, *, severity: str = "high") -> bool | None:
         """Record a check. Pass a bool to check now, or a function to check when the report is built."""

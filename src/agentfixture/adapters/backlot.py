@@ -9,6 +9,9 @@ base URLs in ``run.environ()`` and the official vendor SDKs. Agents that use too
 Backlot keeps every write in an in-memory overlay over a read-only corpus. ``GET /_meta/overlay``
 reports the writes (this component's state) and ``POST /_meta/overlay/reset`` drops them, which is
 how ``restore()`` works.
+
+With ``record=True`` (the default) the URLs in ``run.environ()`` point at a recording proxy, so what agent code
+asks the SDKs for is in the action log too (``backlot.slack.chat.postMessage``, ``backlot.github.POST /repos/...``).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..recorder import Recorder, summaries
 from ..sdk import Component, State, ToolError, tool
 from .runtime import Container, Process, Service, ServiceError
 
@@ -79,8 +83,10 @@ class Backlot(Component):
 
     def __init__(self, corpus: str | os.PathLike[str] | Iterable[Mapping[str, Any]] | None = None, *,
                  name: str = "backlot", binary: str | Sequence[str] | None = None, image: str | None = None,
-                 admin_token: str = "ae_fake_backlot_admin", timeout: float = 60.0, docker: str = "docker", **kw: Any):
+                 admin_token: str = "ae_fake_backlot_admin", timeout: float = 60.0, docker: str = "docker",
+                 record: bool = True, **kw: Any):
         super().__init__(name, **kw)
+        self.record = record  # log what agent code asks the SDKs for, through a recording proxy
         if corpus is None or isinstance(corpus, (str, os.PathLike)):
             self.corpus: str | list[dict[str, Any]] | None = None if corpus is None else str(corpus)
         else:
@@ -100,6 +106,8 @@ class Backlot(Component):
         self._users: list[dict[str, Any]] | None = None
         self._final: dict[str, Any] | None = None
         self._last_wrote: bool | None = None
+        self._recorder: Recorder | None = None
+        self._proxy: Any = None
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "Backlot":
         import copy
@@ -200,6 +208,9 @@ class Backlot(Component):
                 self.stop()
                 raise ServiceError("Backlot didn't become healthy")
             time.sleep(0.1)
+        if self.record:
+            self._recorder = Recorder(ctx, self.name)
+            self._proxy = self._recorder.http(self.base_url, "backlot", summaries.backlot(SERVICES))
 
     @staticmethod
     def _healthy(port: int) -> bool:
@@ -211,6 +222,9 @@ class Backlot(Component):
 
     def stop(self) -> None:
         """Keep a copy of the final writes (for reports) and stop the server."""
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
         if self._service is not None:
             if self._service.running:
                 try:
@@ -229,18 +243,21 @@ class Backlot(Component):
         return f"http://127.0.0.1:{self._service.ports['port']}"
 
     def environ(self) -> dict[str, str]:
-        """``BACKLOT_URL``, ``BACKLOT_TOKEN`` (the admin token) and a ``BACKLOT_<SERVICE>_URL`` per SDK."""
+        """``BACKLOT_URL``, ``BACKLOT_TOKEN`` (the admin token) and a ``BACKLOT_<SERVICE>_URL`` per SDK (through the
+        recording proxy when ``record`` is on)."""
         if self._service is None:
             return {}
-        base = self.base_url
+        base = self._proxy.url if self._proxy is not None else self.base_url
         return {"BACKLOT_URL": base, "BACKLOT_TOKEN": self.admin_token, **{k: base + p for k, p in ENV_URLS.items()}}
 
     def mcp_command(self, user: str | None = None, sources: Iterable[str] = ()) -> list[str]:
         """The command that serves this run's Backlot as MCP tools over stdio (needs ``pip install 'backlot[mcp]'``).
 
         Give it to an MCP client, e.g. ``claude mcp add backlot -- <command>``. ``user`` answers as that person.
+        With ``record`` on it goes through the recording proxy, so its requests are in the action log.
         """
-        argv = [*(self._binary() or ["backlot"]), "mcp", "--url", self.base_url]
+        url = self._proxy.url if self._proxy is not None else self.base_url
+        argv = [*(self._binary() or ["backlot"]), "mcp", "--url", url]
         for s in sources:
             argv += ["--source", s]
         return argv + (["--user", user] if user else [])

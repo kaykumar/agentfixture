@@ -10,6 +10,9 @@
 Agent code reaches Azurite through ``AZURE_STORAGE_CONNECTION_STRING`` (Azurite's well-known development
 account, which Microsoft documents publicly). Agents without SDK code use the ``blob_*``, ``queue_*`` and
 ``table_*`` tools, which talk to Azurite's REST API signed with Shared Key (standard library only).
+
+With ``record=True`` (the default) the connection string points at recording proxies, so what agent code does
+is in the action log too (``azure.blob.PutBlob``, ``azure.queue.PutMessage``, ``azure.table.InsertEntity``...).
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any, Literal, Mapping, Sequence
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from xml.sax.saxutils import escape
 
+from ..recorder import summaries
 from ..sdk.component import State, tool
 from . import _cloud
 from ._cloud import Backend, CheckSet, CloudComponent, Response, SessionProcess, find_adapter, http, tool_error
@@ -134,11 +138,12 @@ class Azure(CloudComponent):
     def __init__(self, services: Sequence[str] = ("blob", "queue", "table"), name: str | None = None, *,
                  seed: Mapping[str, Any] | None = None, backend: str = "auto",
                  azurite: str | Sequence[str] | None = None, image: str = AZURITE_IMAGE,
-                 endpoints: Mapping[str, str] | None = None, startup_timeout: float = 120.0):
+                 endpoints: Mapping[str, str] | None = None, startup_timeout: float = 120.0, record: bool = True):
         """``services``: any of "blob", "queue", "table". ``backend``: "auto" (an installed ``azurite``, else
         Docker, else ``npx azurite@3``), "local" or "docker". ``azurite``: the command to run instead of looking
         on PATH, e.g. ``"./node_modules/.bin/azurite"``. ``endpoints``: use an Azurite you started yourself,
-        e.g. ``{"blob": "http://127.0.0.1:10000/devstoreaccount1"}``.
+        e.g. ``{"blob": "http://127.0.0.1:10000/devstoreaccount1"}``. ``record``: hand agent code recording
+        proxies, so its requests are in the action log (default on).
 
         ``seed`` creates the starting world::
 
@@ -147,7 +152,7 @@ class Azure(CloudComponent):
              "tables": {"customers": [{"PartitionKey": "eu", "RowKey": "1", "name": "Ada"}]}}
         """
         super().__init__(services, name, seed=seed, backend=backend, endpoints=endpoints,
-                         startup_timeout=startup_timeout)
+                         startup_timeout=startup_timeout, record=record)
         self.azurite = azurite
         self.image = image
         first = {"blob": "blob_list_containers", "queue": "queue_list", "table": "table_list"}
@@ -157,6 +162,9 @@ class Azure(CloudComponent):
         super()._reset_runtime()
         self._azurite: Any = None
         self._how = "local"
+
+    def _summarizer(self, service: str) -> summaries.Summarizer:
+        return summaries.azure(service, DEV_ACCOUNT)
 
     # -- starting Azurite --------------------------------------------------
     def _azurite_command(self) -> tuple[list[str] | None, str]:
@@ -197,10 +205,11 @@ class Azure(CloudComponent):
                        url_of=lambda p: f"http://127.0.0.1:{p.ports[service]}/{DEV_ACCOUNT}")
 
     def environ(self) -> dict[str, str]:
-        """``AZURE_STORAGE_CONNECTION_STRING`` for the development account, pointing at the running emulator."""
+        """``AZURE_STORAGE_CONNECTION_STRING`` for the development account, pointing at the running emulator (through
+        the recording proxies when ``record`` is on)."""
         if not self._backends:
             return {}
-        return {"AZURE_STORAGE_CONNECTION_STRING": connection_string({s: b.url for s, b in self._backends.items()})}
+        return {"AZURE_STORAGE_CONNECTION_STRING": connection_string({s: self.agent_url(s) for s in self._backends})}
 
     # -- REST --------------------------------------------------------------
     def request(self, service: str, method: str, path: str = "", query: Mapping[str, Any] | None = None,

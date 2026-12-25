@@ -18,6 +18,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
+from ..recorder import HTTPProxy, Recorder, agent_url, summaries
 from ..sdk.component import Component, ToolError
 from ..sdk.query import Query
 from ..spec import ViewSpec
@@ -268,6 +269,10 @@ class CloudComponent(Component):
     Subclasses define ``SERVICES``, ``_backend(service)`` (how to start or reach it), ``_inventory()``,
     ``_capture()`` / ``_restore(snapshot)`` and ``_seed_world(seed)``. Tools are named ``<service>_<verb>``
     and only the tools of the services you asked for are exposed.
+
+    With ``record`` on (the default), each service gets a recording proxy and ``agent_url(service)`` (what
+    ``environ()`` hands out) points at it; ``_summarizer(service)`` names the requests. The adapter's own calls
+    use ``url(service)``, the emulator itself, so they are never logged as the agent's.
     """
 
     mode = "emulator"
@@ -276,8 +281,10 @@ class CloudComponent(Component):
     TOOL_PREFIX: dict[str, str] = {}  # tool-name prefix -> service
 
     def __init__(self, services: Iterable[str], name: str | None = None, *, seed: Any = None, backend: str = "auto",
-                 endpoints: Mapping[str, str] | None = None, startup_timeout: float = 120.0, summary: str | None = None):
+                 endpoints: Mapping[str, str] | None = None, startup_timeout: float = 120.0, summary: str | None = None,
+                 record: bool = True):
         super().__init__(name, summary=summary)
+        self.record = record
         self.services = list(dict.fromkeys(services))
         unknown = [s for s in self.services if s not in self.SERVICES]
         if unknown or not self.services:
@@ -302,6 +309,8 @@ class CloudComponent(Component):
         self._snaps: dict[str, Any] = {}
         self._final: dict[str, list[dict[str, Any]]] | None = None
         self._tmp: str | None = None
+        self._recorder: Recorder | None = None
+        self._proxies: dict[str, HTTPProxy] = {}
 
     def __deepcopy__(self, memo: dict[int, Any]) -> "CloudComponent":
         other = copy.copy(self)
@@ -318,10 +327,24 @@ class CloudComponent(Component):
     def _backend(self, service: str) -> Backend:  # pragma: no cover - interface
         raise NotImplementedError
 
+    def _summarizer(self, service: str) -> summaries.Summarizer:
+        return summaries.generic(service)
+
+    def _proxy_for(self, service: str) -> HTTPProxy | None:
+        """The recording proxy agent code reaches ``service`` through (None with ``record`` off). Created on
+        first use, so an emulator can be told its public address before it starts."""
+        if self._recorder is None:
+            return None
+        if service not in self._proxies:
+            self._proxies[service] = self._recorder.http(None, service, self._summarizer(service))
+        return self._proxies[service]
+
     def provision(self, ctx: Any) -> None:
         super().provision(ctx)
         self._reset_runtime()
         self._tmp = tempfile.mkdtemp(prefix=f"agentfixture-{self.name}-")
+        if self.record:
+            self._recorder = Recorder(ctx, self.name)
         try:
             for svc in self.services:
                 b = self._backend(svc)
@@ -333,6 +356,10 @@ class CloudComponent(Component):
                 if b.url_of is not None:
                     b.url = b.url_of(b.proc)  # type: ignore[arg-type]
                 wait_http(b.url + b.ready_path, self.startup_timeout, alive)
+                if b.url.startswith("http://"):  # an https endpoint someone else runs isn't proxied
+                    proxy = self._proxy_for(svc)
+                    if proxy is not None:
+                        proxy.target = "http://" + host_port(b.url)
             if self.world_seed:
                 self._seed_world(self.world_seed)
         except BaseException:
@@ -341,6 +368,10 @@ class CloudComponent(Component):
 
     def stop(self) -> None:
         """Keep a final inventory (so checks still work after the run stops), then stop the emulators."""
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
+            self._proxies = {}
         if self._backends and self._final is None:
             try:
                 self._final = self._inventory()
@@ -363,6 +394,12 @@ class CloudComponent(Component):
         if service not in self._backends:
             raise ToolError("service_not_running", f"{service} isn't running in {self.name!r} (services: {self.services})")
         return self._backends[service].url
+
+    def agent_url(self, service: str) -> str:
+        """The URL agent code should use for ``service``: the recording proxy's when ``record`` is on (requests
+        through it are logged), else the emulator's."""
+        proxy = self._proxies.get(service)
+        return agent_url(self.url(service), proxy if proxy is not None and proxy.target else None)
 
     # -- state -----------------------------------------------------------
     def _inventory(self) -> dict[str, list[dict[str, Any]]]:  # pragma: no cover - interface

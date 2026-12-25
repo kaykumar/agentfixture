@@ -451,9 +451,9 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
 Teams and Salesforce with tool parity, one-line adapters for 17 agent frameworks, `agentfixture connect`, a
-pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure. Next:
+pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure, whose recording proxies log
+the requests agent code sends straight to an emulator. Next:
 
-- **A recording proxy**, so requests agent code sends straight to an emulator or vendor also appear in the action log.
 - **Container-level isolation**, so an agent running in another process or container can't get around the guard.
 - **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.

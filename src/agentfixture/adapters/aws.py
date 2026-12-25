@@ -17,8 +17,8 @@ How it fits together:
 * ``environ()`` points the AWS SDKs, the AWS CLI and Terraform at that server with virtual ``ae_fake_`` keys,
   and switches off every way they could find real credentials or a real endpoint.
 * Tools (``aws_call``, ``aws_read``, ``aws_operations``, ``aws_inventory``) let an agent work over MCP with no
-  SDK code. Requests agent code sends straight to Moto are pulled from Moto's request recorder into the action
-  log too, as ``<service>:<Operation>`` entries.
+  SDK code. Requests agent code sends through ``run.environ()`` go through a recording proxy (``record=True``,
+  the default) and are in the action log too, as ``aws.<service>.<Operation>`` entries with ``kind="direct"``.
 * ``run["aws"]`` is a live inventory for checks: buckets (with public-ness), objects, queues, tables, IAM
   policies and statements, users, roles and security groups. ``AWS.checks`` has the built-in cloud checks.
 * Snapshots: Moto can't export its state, so ``restore`` resets Moto and applies the seed again. Every snapshot
@@ -38,7 +38,6 @@ import re
 import shutil
 import sys
 import tempfile
-import threading
 import urllib.parse
 import urllib.request
 import warnings
@@ -46,6 +45,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Callable, Iterable
 
+from ..recorder import Recorder, summaries
 from ..sdk import Component, State, ToolError, tool
 from ..sdk.query import Query
 from ..spec import ViewSpec
@@ -54,7 +54,7 @@ from .runtime import Process, ServiceError
 ACCOUNT_ID = "123456789012"  # Moto's default account; the tripwire refuses to run against any other
 PROFILE = "agentfixture"
 AGENT_KEY = "ae_fake_aws_agent"  # what agent code gets through environ()
-TOOLS_KEY = "ae_fake_aws_tools"  # what the aws_* tools use (already in the action log, so the recorder skips it)
+TOOLS_KEY = "ae_fake_aws_tools"  # what the aws_* tools use (already in the action log, so never recorded twice)
 SYSTEM_KEY = "ae_fake_aws_system"  # seeding, inventory and checks (never logged)
 SECRET = "ae_fake_aws_secret"
 DEFAULT_SERVICES = ("s3", "sqs", "dynamodb", "iam", "sts")
@@ -565,8 +565,9 @@ def _group(name: str) -> str:
 
 
 def parse_request(entry: dict[str, Any], services: dict[str, str]) -> dict[str, Any] | None:
-    """Work out who sent a recorded request and which operation it was. ``services`` maps signing names to
-    boto3 service names. Returns None for Moto's own API and requests the adapter itself sent."""
+    """Work out who sent a request (``{"method", "url", "headers", "body"}``) and which operation it was, using
+    botocore's service models. ``services`` maps signing names to boto3 service names. Returns None for Moto's own
+    API and requests the adapter itself sent."""
     url = urllib.parse.urlsplit(entry.get("url", ""))
     if url.path.startswith("/moto-api"):
         return None
@@ -722,9 +723,11 @@ class AWS(Component):
 
     def __init__(self, services: Iterable[str] = DEFAULT_SERVICES, *, region: str = "us-east-1",
                  seed: Callable[["AWS"], Any] | Iterable[tuple[str, str, dict[str, Any]]] | None = None,
-                 name: str = "aws", managed_policies: bool = True, startup_timeout: float = 60.0, **kw: Any):
+                 name: str = "aws", managed_policies: bool = True, startup_timeout: float = 60.0, record: bool = True,
+                 **kw: Any):
         _require()
         super().__init__(name, seed=seed, **kw)
+        self.record = record  # log what agent code sends through environ(), with a recording proxy
         self.services = list(dict.fromkeys(services))
         known = set(_available_services())
         for s in self.services:
@@ -752,8 +755,8 @@ class AWS(Component):
         self._clients: dict[tuple[str, str], Any] = {}
         self._sessions: dict[str, Any] = {}
         self._final: dict[str, list[dict[str, Any]]] | None = None
-        self._offset = 0
-        self._lock = threading.Lock()
+        self._recorder: Recorder | None = None
+        self._proxy: Any = None
         self._changed = False
         self._baseline: dict[tuple[str, str], tuple[dict[str, str], str]] = {}
         self._signing: dict[str, str] = {}
@@ -779,11 +782,8 @@ class AWS(Component):
         self._reset_runtime()
         self._dir = tempfile.mkdtemp(prefix="agentfixture-aws-")
         log = os.path.join(self._dir, "moto.log")
-        rec = os.path.join(self._dir, "requests.jsonl")
-        open(rec, "w").close()
         self._proc = Process([sys.executable, "-c", _LAUNCHER, log, "-H", "127.0.0.1", "-p", "{port}"],
-                             env={"MOTO_ENABLE_RECORDING": "True", "MOTO_RECORDER_FILEPATH": rec,
-                                  "MOTO_IAM_LOAD_MANAGED_POLICIES": str(self.managed_policies).lower()},
+                             env={"MOTO_IAM_LOAD_MANAGED_POLICIES": str(self.managed_policies).lower()},
                              timeout=self.startup_timeout)
         try:
             self._proc.start()
@@ -793,6 +793,9 @@ class AWS(Component):
             raise ServiceError(f"Moto didn't start: {e}" + (f". Its log ends with: {tail}" if tail else "")) from None
         _LIVE.add(self._proc)
         self.endpoint = f"http://127.0.0.1:{self._proc.ports['port']}"
+        if self.record:
+            self._recorder = Recorder(ctx, self.name)
+            self._proxy = self._recorder.http(self.endpoint, "aws", self._summarize)
         self._write_profile()
         for s in self.services:
             self._signing[_service_model(s).signing_name] = s
@@ -803,9 +806,14 @@ class AWS(Component):
             self.stop()
             raise
 
+    @property
+    def agent_endpoint(self) -> str | None:
+        """The endpoint agent code gets: the recording proxy's when ``record`` is on, else Moto's."""
+        return self._proxy.url if self._proxy is not None else self.endpoint
+
     def _write_profile(self) -> None:
         assert self._dir is not None
-        body = (f"region = {self.region}\noutput = json\nendpoint_url = {self.endpoint}\n"
+        body = (f"region = {self.region}\noutput = json\nendpoint_url = {self.agent_endpoint}\n"
                 "s3 =\n    addressing_style = path\n")
         with open(os.path.join(self._dir, "config"), "w") as f:
             f.write(f"[default]\n{body}\n[profile {PROFILE}]\n{body}")
@@ -842,16 +850,17 @@ class AWS(Component):
                     self._invoke(self._session(SYSTEM_KEY), service, operation, params or {})
                 except ToolError as e:
                     raise ValueError(f"AWS seed step {i + 1} ({service} {operation}) failed: {e}") from None
-        self._skip_recorded()
         self._changed = False
         self._baseline = self._fingerprints()
 
     def stop(self) -> None:
+        if self._recorder is not None:
+            self._recorder.stop()
+            self._recorder = None
         if self._proc is None:
             self._cleanup()
             return
         try:
-            self.sync()
             self._final = Inventory(self).fill()
         except Exception as e:  # keep going: the server must stop either way
             warnings.warn(f"AWS {self.name!r}: couldn't save the final inventory: {e!r}", stacklevel=2)
@@ -879,7 +888,7 @@ class AWS(Component):
         real thing: real profiles, instance metadata and per-service endpoint overrides are all overridden."""
         if self.endpoint is None or self._dir is None:
             return {}
-        ep = self.endpoint
+        ep = str(self.agent_endpoint)
         out = {k: ep for k in os.environ if k.startswith("AWS_ENDPOINT_URL_")}  # the user's own overrides
         for s in self.services:
             out[f"AWS_ENDPOINT_URL_{_service_model(s).service_id.replace(' ', '_').upper()}"] = ep
@@ -913,7 +922,7 @@ class AWS(Component):
             "region": self.region, "access_key": AGENT_KEY, "secret_key": SECRET,
             "skip_credentials_validation": True, "skip_metadata_api_check": True,
             "skip_requesting_account_id": True, "s3_use_path_style": True,
-            "endpoints": [{s: self.endpoint for s in self.services}],
+            "endpoints": [{s: self.agent_endpoint for s in self.services}],
         }}}
 
     def _session(self, key: str) -> Any:
@@ -973,10 +982,6 @@ class AWS(Component):
             raise ToolError("aws_error", str(e)) from None
         except TypeError as e:
             raise ToolError("invalid_arguments", str(e)) from None
-
-    def call(self, tool: str, args: dict[str, Any] | None = None, actor: str = "agent") -> Any:
-        self.sync()  # requests agent code sent before this call go into the log first
-        return super().call(tool, args, actor)
 
     def _record(self, op: str, args: dict[str, Any], result: Any, err: Any, mutating: bool, actor: str) -> Any:
         if op == "call" and err is None:
@@ -1049,47 +1054,28 @@ class AWS(Component):
                 out[section] = [{f: r.get(f) for f in fields} for r in rows]
         return out
 
-    # -- the recorder ---------------------------------------------------------------
-    def _skip_recorded(self) -> None:
-        if self._dir is not None:
-            self._offset = os.path.getsize(os.path.join(self._dir, "requests.jsonl"))
-
-    def sync(self) -> int:
-        """Pull requests agent code sent straight to Moto (boto3, the CLI, Terraform...) into the action log.
-        Called before every tool call, when state is read, on snapshot/restore and on stop. Returns how many."""
-        if self._dir is None or self._ctx is None:
-            return 0
-        path = os.path.join(self._dir, "requests.jsonl")
-        with self._lock:
-            try:
-                with open(path, "rb") as f:
-                    f.seek(self._offset)
-                    data = f.read()
-            except OSError:
-                return 0
-            end = data.rfind(b"\n") + 1  # only whole lines: a request may be half-written
-            self._offset += end
-        n = 0
-        for line in data[:end].splitlines():
-            try:
-                parsed = parse_request(json.loads(line), self._signing)
-            except Exception:  # a request we can't make sense of shouldn't break the run
-                continue
-            if parsed is None:
-                continue
-            mutating = is_mutating(parsed["operation"])
-            self._changed = self._changed or mutating
-            self._ctx.record(self.name, f"{parsed['service']}:{parsed['operation']}",
-                             {"params": parsed["params"], "via": "sdk", "key": parsed["key"]},
-                             mutating=mutating, actor="agent")
-            n += 1
-        return n
+    # -- the recording proxy -----------------------------------------------------------
+    def _summarize(self, req: summaries.Request, resp: summaries.Response | None) -> summaries.Summary | None:
+        """Name a request agent code sent through the proxy, with botocore's service models (any service)."""
+        entry = {"method": req.method, "url": req.target, "headers": dict(req.headers), "body": req.body}
+        try:
+            parsed = parse_request(entry, self._signing)
+        except Exception:  # fall back to the proxy's own reading of the request
+            return summaries.aws(req, resp)
+        if parsed is None:
+            return None
+        params = dict(parsed["params"]) if isinstance(parsed["params"], dict) else {}
+        if "body_bytes" in params:
+            params["body_bytes"] = req.body_size
+        mutating = is_mutating(parsed["operation"])
+        if mutating and resp is not None and resp.status < 400:
+            self._changed = True
+        return summaries.Summary(parsed["service"], parsed["operation"], mutating, params)
 
     # -- state, snapshots, checks ----------------------------------------------------
     def inventory_view(self) -> Inventory:
         """The inventory: live while the run is going, the final copy once it has stopped."""
         if self.running:
-            self.sync()
             return Inventory(self)
         return Inventory(self, self._final or {})
 
@@ -1105,7 +1091,6 @@ class AWS(Component):
 
     def snapshot(self) -> str:
         """Moto can't export its state, so every snapshot restores the state right after seeding."""
-        self.sync()
         if self._changed:
             warnings.warn(f"AWS {self.name!r}: snapshots can only restore the state right after seeding; "
                           "changes made since then won't come back on restore", stacklevel=2)
@@ -1116,7 +1101,6 @@ class AWS(Component):
         """Reset Moto (``POST /moto-api/reset``) and apply the seed again."""
         if not self.running:
             raise RuntimeError(f"AWS {self.name!r} isn't running")
-        self.sync()
         self._moto_api("/moto-api/reset")
         self._seed_moto()
 

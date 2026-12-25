@@ -154,7 +154,8 @@ def test_container_mode_through_a_stand_in_docker(tmp_path):
     assert conformance(mp).ok
     with Env.builder("t").with_(mp).build().run() as run:
         assert run.call("email_list_inbox")[0]["subject"] == "Refund?"
-        port = run.environ()["SMTP_PORT"]
+        port = run.components["email"]._service.ports["smtp"]
+        assert run.environ()["SMTP_PORT"] != str(port)  # agent code gets the recording proxy
     text = log.read_text()
     assert '"axllent/mailpit:v1.35.1"' in text and '"MP_MAX_MESSAGES=0"' in text
     assert '"MP_DISABLE_VERSION_CHECK=true"' in text and f'"127.0.0.1:{port}:1025"' in text

@@ -82,6 +82,9 @@ is either a string (the component to use) or a mapping with:
 
 - `component`: an installed component (`teams`, `payments`, `sql`...) or `module:attribute`. Defaults to the key.
 - `options`: keyword arguments for its constructor (`name` is set to the key).
+- `record`: `false` turns off the recording proxy of an adapter that starts an emulator (Postgres, Mailpit,
+  Backlot, AWS, Google Cloud, Azure), so agent code reaches the emulator directly and its calls aren't logged.
+  On by default; see [Recording direct calls](ADAPTERS.md#recording-direct-calls).
 - `sandbox`, `real`, `remote`: where the vendor's MCP server is. `remote` is used for whichever of
   sandbox or real has no section of its own. Keys: `command` *or* `url`, plus `env`, `headers`,
   `cwd` (relative to the config file), `tools` (metadata overrides), `hide` (tool names or globs to

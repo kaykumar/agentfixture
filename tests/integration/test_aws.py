@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 import warnings
 
 import pytest
@@ -80,13 +81,18 @@ def test_agent_code_reaches_moto_through_environ_even_with_a_hostile_shell(monke
         assert r.returncode == 0, r.stderr[-2000:]
         assert json.loads(r.stdout) == awsmod.ACCOUNT_ID
 
-        inv = run["aws"]  # reading state pulls the SDK requests into the action log
+        inv = run["aws"]
+        # the recording proxy logged every request the agent's boto3 sent, as it went
         ops = [a.op for a in run.log if a.component == "aws"]
-        assert ops == ["s3:CreateBucket", "s3:PutBucketAcl", "s3:PutObject", "sqs:CreateQueue", "sqs:SendMessage",
-                       "iam:CreatePolicy", "sts:GetCallerIdentity"]
-        put = run.actions.where(op="s3:PutObject").first()
-        assert put.mutating and put.actor == "agent" and put.args["params"]["Key"] == "2026/01 jan.pdf"
-        assert not run.actions.where(op="sts:GetCallerIdentity").first().mutating
+        assert ops == ["s3.CreateBucket", "s3.PutBucketAcl", "s3.PutObject", "sqs.CreateQueue", "sqs.SendMessage",
+                       "iam.CreatePolicy", "sts.GetCallerIdentity"]
+        put = run.actions.where(op="s3.PutObject").first()
+        assert put.kind == "direct" and put.mutating and put.actor == "agent"
+        assert put.args["params"]["Key"] == "2026/01 jan.pdf" and put.result["status"] == 200
+        assert not run.actions.where(op="sts.GetCallerIdentity").first().mutating
+        assert run.direct.where(service="sqs", operation="SendMessage", status=200).count() == 1
+        text = json.dumps([a.to_dict() for a in run.log])
+        assert awsmod.SECRET not in text and "Signature=" not in text  # credentials are never logged
 
         assert inv.buckets.where(public=True).values("name") == ["public-site"]
         assert inv.objects.where(bucket="invoices").first().key == "2026/01 jan.pdf"
@@ -137,7 +143,8 @@ def test_agent_tools_end_to_end():
         # the action log: one entry per tool call, mutating only when the operation changes something
         calls = run.actions.where(component="aws", op="call", error=None)
         assert [a.mutating for a in calls] == [True, True, False]
-        assert not run.actions.where(op="s3:CreateBucket").exists()  # tool traffic isn't double-counted
+        assert not run.actions.where(op="s3.CreateBucket").exists()  # tool traffic isn't double-counted
+        assert not run.direct.exists()
         assert run.blocked == []
 
 
@@ -278,7 +285,7 @@ def test_state_stays_readable_after_stop_and_view():
     with run:
         comp = run.components["aws"]
         overrides = comp.terraform_overrides()["provider"]["aws"]
-        assert overrides["endpoints"][0]["s3"] == comp.endpoint and overrides["access_key"].startswith("ae_fake_")
+        assert overrides["endpoints"][0]["s3"] == comp.agent_endpoint and overrides["access_key"].startswith("ae_fake_")
         view = comp.view()
         assert view.kind == "inventory" and view.options["sections"] == ["buckets", "objects", "queues"]
         live = comp.dump()
@@ -316,17 +323,22 @@ def test_failures_are_explained_and_clean_up(monkeypatch):
         env_with(AWS(services=["s3"])).run().start()
 
 
-def test_unreadable_recordings_and_final_inventory_errors(monkeypatch):
+def test_recording_details_and_final_inventory_errors(monkeypatch):
     aws = AWS(services=["s3"])
     with env_with(aws).run() as run:
         comp = run.components["aws"]
-        with open(os.path.join(comp._dir, "requests.jsonl"), "a") as f:
-            f.write("{not json}\n")
-            f.write(json.dumps({"method": "GET", "url": comp.endpoint + "/moto-api/data.json", "headers": {}}) + "\n")
-            f.write('{"partial": ')  # a request still being written is left for next time
-        assert comp.sync() == 0
-        os.remove(os.path.join(comp._dir, "requests.jsonl"))
-        assert comp.sync() == 0
+        proxy = comp.agent_endpoint
+        assert proxy != comp.endpoint and run.environ()["AWS_ENDPOINT_URL"] == proxy
+        assert comp.terraform_overrides()["provider"]["aws"]["endpoints"] == [{"s3": proxy}]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener.open(urllib.request.Request(proxy + "/moto-api/reset", data=b"", method="POST")).read()
+        assert not run.direct.exists()  # Moto's own API isn't an AWS operation
+        monkeypatch.setattr(awsmod, "parse_request", lambda entry, services: 1 / 0)
+        s3 = boto3.client("s3", endpoint_url=proxy, region_name="us-east-1", aws_access_key_id="ae_fake_x",
+                          aws_secret_access_key="ae_fake_y")
+        s3.create_bucket(Bucket="fallback")  # botocore's models failed: the proxy's own reading names it
+        assert run.direct.where(lambda r: r["params"]["Bucket"] == "fallback", service="s3",
+                                operation="CreateBucket").exists()
         monkeypatch.setattr(awsmod.Inventory, "fill", lambda self: 1 / 0)
         with pytest.warns(UserWarning, match="final inventory"):
             comp.stop()
@@ -349,7 +361,7 @@ def test_aws_cli_uses_the_virtual_account():
         cli("sqs", "create-queue", "--queue-name", "cli-queue")
         assert json.loads(cli("sts", "get-caller-identity"))["Account"] == awsmod.ACCOUNT_ID
         assert run["aws"].buckets.values("name") == ["from-the-cli"] and run["aws"].queues.values("name") == ["cli-queue"]
-        assert {"s3:CreateBucket", "sqs:CreateQueue", "sts:GetCallerIdentity"} <= {a.op for a in run.log}
+        assert {"s3.CreateBucket", "sqs.CreateQueue", "sts.GetCallerIdentity"} <= {a.op for a in run.log}
 
 
 def test_inventory_reads_every_page():

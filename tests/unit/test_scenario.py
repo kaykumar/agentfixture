@@ -130,7 +130,7 @@ def test_semantic_errors_have_lines(tmp_path):
     with pytest.raises(ScenarioError) as ei:
         load_scenario(p)
     assert str(ei.value) == (f"{p}:5: checks[0].expr: Unknown name 'chatt'. Did you mean 'chat'? "
-                             "Known names: actions, chat, now (at column 1)")
+                             "Known names: actions, chat, direct, now (at column 1)")
 
 
 def test_yaml_aliases_are_fine(tmp_path):

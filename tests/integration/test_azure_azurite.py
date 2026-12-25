@@ -83,3 +83,9 @@ def test_azure_sdks_use_the_connection_string():
         assert inv.queues.where(name="sdk-q", messages=1).exists()
         assert inv.entities.where(table="sdkt", v=1).exists()
         assert checks.no_public_containers(run)() is False
+        ops = [(r["service"], r["operation"]) for r in run.direct]
+        assert ops == [("blob", "CreateContainer"), ("blob", "PutBlob"), ("queue", "CreateQueue"),
+                       ("queue", "PutMessage"), ("table", "CreateTable"), ("table", "InsertEntity")]
+        assert run.direct.where(operation="PutBlob").first()["params"] == {"container": "sdk", "blob": "f.txt",
+                                                                            "bytes": 2}
+        assert "SharedKey" not in str([a.to_dict() for a in run.log])
