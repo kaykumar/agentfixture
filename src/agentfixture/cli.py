@@ -117,11 +117,16 @@ def cmd_components(args: argparse.Namespace) -> int:
 
 
 def cmd_new(args: argparse.Namespace) -> int:
-    from .scaffold import new_component
+    from .scaffold import new_component, new_flavour
 
     try:
-        path = new_component(args.name, Path(args.dir))
-    except (ValueError, FileExistsError) as e:
+        if args.kind == "flavour":
+            path = new_flavour(args.name, Path(args.dir), engine=args.engine, from_mcp=args.from_mcp)
+        else:
+            if args.engine != "chat" or args.from_mcp:
+                raise ValueError("--engine and --from-mcp are for `agentfixture new flavour`")
+            path = new_component(args.name, Path(args.dir))
+    except (ValueError, FileExistsError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     print(f"Created {path}")
@@ -460,10 +465,15 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("components", help="list installed components, including community ones")
     c.set_defaults(fn=cmd_components)
 
-    n = sub.add_parser("new", help="scaffold a new component package")
-    n.add_argument("kind", choices=["component"])
-    n.add_argument("name", help="component name, e.g. robinhood")
+    n = sub.add_parser("new", help="scaffold a new component or flavour package")
+    n.add_argument("kind", choices=["component", "flavour"])
+    n.add_argument("name", help="component or flavour name, e.g. robinhood or hubspot")
     n.add_argument("--dir", default=".", help="where to create the package (default: current directory)")
+    n.add_argument("--engine", default="chat", metavar="ENGINE",
+                   help="flavours: the engine underneath: chat, teams, slack, email, payments, bank, sql, crm, "
+                        "or module:Class (default: chat)")
+    n.add_argument("--from-mcp", metavar="SCHEMA.json",
+                   help="flavours: a captured tools/list (agentfixture capture) to copy the tools from")
     n.set_defaults(fn=cmd_new)
 
     m = sub.add_parser("mcp", help="serve an environment's tools over MCP (stdio)")

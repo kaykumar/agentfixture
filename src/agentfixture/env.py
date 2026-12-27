@@ -353,7 +353,7 @@ class Run:
         try:
             result = self.call(name, args)
         except ToolError as e:
-            return ToolResult(json.dumps(e.to_dict()), is_error=True)
+            return ToolResult(json.dumps(e.payload(), default=str), is_error=True)
         return ToolResult(json.dumps(result, default=str) if not isinstance(result, str) else result)
 
     def call_as(self, actor: str, component: str, tool: str, args: dict[str, Any] | None = None) -> Any:

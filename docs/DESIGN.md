@@ -253,7 +253,7 @@ What the SDK supplies for free:
 Many vendors are variations on one domain: Salesforce and HubSpot are both CRMs, Teams and Slack are both chat, Robinhood and Alpaca are both brokerages. So components are split in two layers:
 
 - **Engine:** the domain logic and state (orders, positions and a market feed; or accounts, contacts, opportunities). It is written once and shared.
-- **Flavour:** a thin face that makes the engine look like one vendor. It holds that vendor's tool names, descriptions and argument shapes, and optionally its HTTP API paths, ids and error codes.
+- **Flavour:** a thin face that makes the engine look like one vendor. It holds that vendor's tool names, descriptions and argument shapes, and optionally its ids, result shapes and error codes (a `VendorShape`, see [FLAVOURS.md](FLAVOURS.md#vendor-shapes)) and, later, its HTTP API paths.
 
 ```python
 from agentfixture.sdk import flavour, from_mcp_schema

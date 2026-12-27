@@ -42,12 +42,19 @@ def plural(word: str) -> str:
 
 
 class ToolError(Exception):
-    """An error the agent should see as a tool result (bad input, not found, over limit...)."""
+    """An error the agent should see as a tool result (bad input, not found, over limit...).
+
+    Flavours with vendor shapes raise a ToolError whose ``code`` is the vendor's error code, whose ``body`` is
+    the vendor's error body (what the agent sees instead of ``to_dict()``) and whose ``engine_code`` is the
+    engine's own code.
+    """
 
     def __init__(self, code: str, message: str | None = None, **details: Any):
         self.code = code
         self.message = message or code.replace("_", " ")
         self.details = details
+        self.body: Any = None
+        self.engine_code = code
         super().__init__(f"{code}: {self.message}")
 
     def to_dict(self) -> dict[str, Any]:
@@ -55,6 +62,10 @@ class ToolError(Exception):
         if self.details:
             out["details"] = to_jsonable_python(self.details)
         return out
+
+    def payload(self) -> Any:
+        """What the agent sees: the vendor's error body when a flavour set one, otherwise ``to_dict()``."""
+        return self.body if self.body is not None else self.to_dict()
 
 
 class Resource(BaseModel):

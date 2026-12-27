@@ -330,6 +330,6 @@ def test_same_tool_names_in_sim_and_real_with_a_flavour(tmp_path):
         real_tools = {t["name"]: t["input_schema"] for t in real.tools(include_world_tools=False)}
         assert real.report().modes == {"teams": "real"}
         sent = real.call("teams_send_channel_message", {"team_id": "Support", "channel_id": "general", "content": "hi"})
-        assert sent["text"] == "hi"
+        assert sent["body"] == {"contentType": "text", "content": "hi"}  # the vendor's (Graph-style) result
         assert real.components["teams"].tools()[0].name == "list_joined_teams"
     assert sim_tools == real_tools and "teams_send_channel_message" in sim_tools
