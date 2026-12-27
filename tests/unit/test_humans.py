@@ -136,3 +136,16 @@ def test_llm_prompt_for_email_and_custom_triggers():
         assert "New email from x@y:\nhello" in text and "(nothing yet)" not in text
         text = h.behaviour.prompt(h, run, Event("custom.thing", "c", {}, 0, "agent"))
         assert "New custom.thing from someone" in text and "- nothing special" in text
+
+
+def test_live_people_never_act_on_their_own():
+    from agentfixture import Live
+
+    sam = Human("Sam Lee", behaviour=Live())
+    assert isinstance(sam.behaviour, Silent) and repr(sam) == "<Human 'Sam Lee' @sam Live>"
+    with world(sam).run() as run:
+        run.call("chat_post_message", {"channel": "ops", "text": "@sam are you there?"})
+        run.call("chat_send_dm", {"to": "sam", "text": "hello?"})
+        run.run_until_idle()
+        assert not run.actions.where(actor="human:sam").exists()
+        assert isinstance(run.humans["sam"].behaviour, Live)

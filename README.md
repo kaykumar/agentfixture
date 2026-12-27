@@ -464,10 +464,9 @@ Shipped so far: the core (builder, runs, components SDK, humans, checks, the gua
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
 Teams and Salesforce with tool parity, one-line adapters for 18 agent frameworks, OpenEnv export, `agentfixture connect`, a
 pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure, whose recording proxies log
-the requests agent code sends straight to an emulator. Next:
+the requests agent code sends straight to an emulator, and joining a live run in Env Studio as one of the people. Next:
 
 - **Container-level isolation**, so an agent running in another process or container can't get around the guard.
-- **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
 - **More integrations**: TypeScript frameworks beyond MCP.

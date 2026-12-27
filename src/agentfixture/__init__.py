@@ -23,7 +23,7 @@ __version__ = "0.1.0a5"
 _LAZY = {
     "Env": ".env", "EnvBuilder": ".env", "Run": ".env", "ToolResult": ".env",
     "EgressBlocked": ".guard", "ProductionCredentialsError": ".guard",
-    "LLM": ".humans", "Human": ".humans", "Scripted": ".humans", "Silent": ".humans",
+    "LLM": ".humans", "Human": ".humans", "Live": ".humans", "Scripted": ".humans", "Silent": ".humans",
     "Component": ".sdk", "Resource": ".sdk", "State": ".sdk", "ToolError": ".sdk", "tool": ".sdk",
     "SPEC_VERSION": ".spec", "Action": ".spec", "Event": ".spec",
 }
@@ -45,7 +45,7 @@ def __dir__() -> list[str]:
 if TYPE_CHECKING:  # for type checkers and IDEs
     from .env import Env, EnvBuilder, Run, ToolResult
     from .guard import EgressBlocked, ProductionCredentialsError
-    from .humans import LLM, Human, Scripted, Silent
+    from .humans import LLM, Human, Live, Scripted, Silent
     from .sdk import Component, Resource, State, ToolError, tool
     from .spec import SPEC_VERSION, Action, Event
 
@@ -59,6 +59,7 @@ __all__ = [
     "EnvBuilder",
     "Event",
     "Human",
+    "Live",
     "ProductionCredentialsError",
     "Resource",
     "Run",

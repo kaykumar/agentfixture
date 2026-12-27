@@ -17,7 +17,7 @@
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;overflow-x:clip}
 h1,h2,h3{font-weight:600;margin:0;line-height:1.15}
-button,select,input{font:inherit;color:inherit}
+button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
@@ -105,6 +105,18 @@ h2:first-child{margin-top:0}
 .msg.found{opacity:.85}
 .men{color:var(--acc);font-weight:600}
 .empty{color:var(--mut);padding:24px 8px}
+
+/* compose: act as one of the people (live runs only) */
+.compose{flex:none;border-top:1px solid var(--line);background:var(--zone2);padding:10px 16px 12px;display:grid;gap:8px}
+.compose .crow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.compose label{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--mut)}
+.compose .grow{flex:1 1 220px}
+.compose select,.compose input,.compose textarea{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:6px 10px;min-height:38px;font-size:14px}
+.compose textarea{flex:1 1 260px;resize:vertical;min-height:44px;font-size:15px;line-height:1.4}
+.compose button{min-height:44px;padding:0 18px;border-radius:8px;border:0;background:var(--acc);color:var(--onacc);font-weight:600}
+.compose button:disabled{opacity:.6;cursor:default}
+.cmsg{font-size:13px;color:var(--mut);margin:0;min-height:1.2em}
+.cmsg.bad{color:var(--fail)}
 
 /* lists (email, ledger, table) */
 .list{padding:14px 16px;display:grid;gap:10px;align-content:start}
@@ -236,6 +248,7 @@ footer{border-top:1px solid var(--line);padding:6px max(16px,2vw) 10px;backgroun
   <section class="view" aria-label="Component views">
     <div class="tabs" role="tablist" id="tabs"></div>
     <div class="pane" id="pane"></div>
+    <form class="compose" id="compose" aria-label="Write as one of the people" autocomplete="off" hidden></form>
   </section>
 
   <section class="side" aria-label="Checks and timeline">
@@ -558,7 +571,7 @@ function load(data) {
   D.findings = D.findings || [];
   A = D.actions = D.actions || [];
   N = A.length;
-  playing = false; follow = true; hl = null; actorFilter = null; cache = {n: -1, len: -1, S: null};
+  playing = false; follow = true; hl = null; actorFilter = null; cache = {n: -1, len: -1, S: null}; composeKey = null;
   Object.keys(sel).forEach(k => delete sel[k]);
   colours = {agent: '#1240e0', system: '#6b7285', guard: '#c42a12'};
   Object.keys(people()).filter(h => h !== 'agent').forEach((h, i) => { colours[h] = PALETTE[i % PALETTE.length]; });
@@ -896,7 +909,7 @@ function render() {
   const box = $('msgs');
   const keep = box ? box.scrollTop : 0;
   const atBottom = box ? box.scrollHeight - box.scrollTop - box.clientHeight < 40 : true;
-  renderStrip(); renderWorld(S); renderTabs(S); renderPane(S); renderSide(); renderScrub();
+  renderStrip(); renderWorld(S); renderTabs(S); renderPane(S); renderCompose(S); renderSide(); renderScrub();
   const nbox = $('msgs');
   if (scrollTo !== null) {
     const el = document.querySelector(`#pane [data-s~="${scrollTo}"]`);
@@ -968,7 +981,7 @@ document.addEventListener('click', ev => {
   if (b.id === 'play') { play(!playing); return; }
   if (b.id === 'follow') { follow = !follow; if (follow && N > 0) jump(A[N - 1], false); render(); return; }
   if (b.dataset.tab !== undefined) { tab = b.dataset.tab; hl = null; follow = false; render(); return; }
-  if (b.dataset.conv !== undefined) { sel[tab] = b.dataset.conv; hl = null; follow = false; render(); return; }
+  if (b.dataset.conv !== undefined) { sel[tab] = b.dataset.conv; hl = null; follow = false; render(); followConv(); return; }
   if (b.dataset.mbox !== undefined) { sel[tab] = b.dataset.mbox; hl = null; follow = false; render(); return; }
   if (b.dataset.actor !== undefined) { const h = b.dataset.actor; actorFilter = !h || actorFilter === h ? null : h; render(); return; }
   if (b.dataset.i !== undefined) { follow = false; jump(A[Number(b.dataset.i)], true); render(); return; }
@@ -1001,6 +1014,103 @@ function openFile(f) {
   };
   reader.readAsText(f);
 }
+
+// -- compose: act as one of the people, on a live run only ---------------------------------
+// The server embeds D.compose (a per-server token, the people and the chat and email components) only in the
+// page it serves for a live run, so replays, run files and --out HTML never show this box.
+let composeKey = null;
+const composeInfo = () => (D && isObj(D.compose) && D.compose.token ? D.compose : null);
+const composeComp = () => { const c = composeInfo(); return c && tab && isObj(c.components) && isObj(c.components[tab]) ? c.components[tab] : null; };
+const convTarget = (key, handle) => {
+  if (!key) return null;
+  if (key.startsWith('c:')) return key;
+  const hs = key.slice(2).split('|');
+  return hs.includes(handle) ? 'd:' + (hs.find(h => h !== handle) || '') : null;
+};
+
+function renderCompose(S) {
+  const f = $('compose'), info = composeInfo(), cc = composeComp();
+  const ps = info ? arr(info.people).filter(p => isObj(p) && p.handle) : [];
+  const key = cc && ps.length ? tab : null;
+  if (key === composeKey) { if (key && cc.kind === 'chat') fillTargets(S, false); return; }
+  composeKey = key;
+  f.hidden = !key;
+  if (!key) { f.innerHTML = ''; return; }
+  const lim = isObj(info.limits) ? info.limits : {};
+  const maxText = num(lim.text) || 10000, maxSubj = num(lim.subject) || 300;
+  const as = `<label>As <select id="c-as">${ps.map(p => `<option value="${esc(p.handle)}">${esc(p.name || p.handle)}${p.live ? ' (live)' : ''}</option>`).join('')}</select></label>`;
+  const status = '<p class="cmsg" id="c-msg" role="status"></p>';
+  if (cc.kind === 'chat') {
+    f.innerHTML = `<div class="crow">${as}<label>In <select id="c-to"></select></label><span class="sub">The agent gets it like any message from that person.</span></div>` +
+      `<div class="crow"><textarea id="c-text" rows="2" maxlength="${maxText}" placeholder="Write a message (Enter sends, Shift+Enter for a new line)" aria-label="Message"></textarea><button type="submit">Send</button></div>${status}`;
+    fillTargets(S, true);
+  } else {
+    const addrs = [...new Set([cc.address, ...Object.values(people()).map(p => isObj(p) && p.email)].filter(Boolean).map(String))];
+    f.innerHTML = `<div class="crow">${as}<label class="grow">To <input id="c-to" class="grow" list="c-addrs" maxlength="320" value="${esc(cc.address || addrs[0] || '')}"></label></div>` +
+      `<div class="crow"><label class="grow">Subject <input id="c-subj" class="grow" maxlength="${maxSubj}"></label></div>` +
+      `<div class="crow"><textarea id="c-text" rows="3" maxlength="${maxText}" placeholder="Write an email" aria-label="Email body"></textarea><button type="submit">Send</button></div>` +
+      `<datalist id="c-addrs">${addrs.map(a => `<option value="${esc(a)}">${esc(emailName(a) || '')}</option>`).join('')}</datalist>${status}`;
+  }
+}
+
+function chatTargets(S, handle) {
+  const cc = composeComp(), out = [];
+  let chans = isObj(cc.channels) ? Object.entries(cc.channels) : null;
+  if (!chans) { const s = S[tab]; chans = s && s.order ? s.order.filter(k => k.startsWith('c:')).map(k => [k.slice(2), s.convs[k].members]) : []; }
+  chans.forEach(([id, members]) => { if (!arr(members).length || arr(members).includes(handle)) out.push(['c:' + id, '# ' + id, 'Channels']); });
+  ['agent', ...Object.keys(people()).filter(h => h !== 'agent')].filter(h => h !== handle)
+    .forEach(h => out.push(['d:' + h, person(h).name + (h === 'agent' ? ' (agent)' : ''), 'Direct message']));
+  return out;
+}
+
+function fillTargets(S, prefer) {
+  const as = $('c-as'), to = $('c-to');
+  if (!as || !to || to.tagName !== 'SELECT') return;
+  const list = chatTargets(S, as.value), vals = list.map(x => x[0]), sig = vals.join('\n');
+  if (!prefer && to.dataset.sig === sig) return;
+  const cur = to.value, groups = {};
+  list.forEach(x => { (groups[x[2]] = groups[x[2]] || []).push(x); });
+  to.innerHTML = Object.keys(groups).map(g => `<optgroup label="${esc(g)}">${groups[g].map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</optgroup>`).join('');
+  to.dataset.sig = sig;
+  const want = prefer ? convTarget(sel[tab], as.value) : null;
+  to.value = want && vals.includes(want) ? want : vals.includes(cur) ? cur : (vals[0] || '');
+}
+
+function followConv() {
+  const as = $('c-as'), to = $('c-to');
+  if (!as || !to || to.tagName !== 'SELECT') return;
+  const want = convTarget(sel[tab], as.value);
+  if (want && [...to.options].some(o => o.value === want)) to.value = want;
+}
+
+function send() {
+  const info = composeInfo(), cc = composeComp(), f = $('compose');
+  if (!info || !cc) return;
+  const msg = $('c-msg'), btn = f.querySelector('button[type=submit]'), text = $('c-text').value;
+  const bad = m => { msg.textContent = m; msg.className = 'cmsg bad'; };
+  if (!text.trim()) { bad('Write something to send.'); return; }
+  const body = {person: $('c-as').value, component: tab, text};
+  if (cc.kind === 'chat') { const v = $('c-to').value; if (v.startsWith('c:')) body.channel = v.slice(2); else body.to = v.slice(2); }
+  else { body.to = $('c-to').value; body.subject = $('c-subj').value; }
+  btn.disabled = true; msg.className = 'cmsg'; msg.textContent = 'Sending…';
+  fetch('api/act', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Studio-Token': info.token}, body: JSON.stringify(body)})
+    .then(r => r.json().catch(() => ({})).then(j => ({ok: r.ok, j})))
+    .then(({ok, j}) => {
+      if (!ok) { bad((j && j.message) || 'Studio refused the message.'); return; }
+      $('c-text').value = '';
+      if (cc.kind === 'email') $('c-subj').value = '';
+      msg.textContent = `Sent as ${person(body.person).name}.`;
+      setN(A.length); follow = true; schedule();
+    })
+    .catch(() => bad('Could not reach Studio. Is it still running?'))
+    .finally(() => { btn.disabled = false; });
+}
+$('compose').addEventListener('submit', e => { e.preventDefault(); send(); });
+$('compose').addEventListener('change', e => { if (e.target.id === 'c-as') fillTargets(state(), true); });
+$('compose').addEventListener('keydown', e => {
+  const cc = composeComp();
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.id === 'c-text' && cc && cc.kind === 'chat') { e.preventDefault(); send(); }
+});
 
 // -- live updates over Server-Sent Events ------------------------------------------------
 function connect() {
