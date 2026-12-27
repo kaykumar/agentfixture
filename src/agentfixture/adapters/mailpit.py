@@ -26,32 +26,35 @@ from email.utils import format_datetime
 from typing import Any, Iterable, Mapping, Sequence
 
 from ..recorder import Recorder, summaries
-from ..sdk import Component, State, ToolError, tool
-from ..spec import Action
-from .runtime import Container, Process, Service, ServiceError
+from ..sdk import State, ToolError, tool
+from ..spec import Action, ViewSpec
+from .runtime import ServiceError, http
+from .sdk import Adapter
 
 _PAGE = 500
 
 
-class Mailpit(Component):
+class Mailpit(Adapter):
     """Email through a Mailpit server: read your inbox, read messages and send email over SMTP."""
 
     kind = "email"
     view_kind = "inbox"
-    mode = "emulator"
-    resources = []
+    image = "axllent/mailpit:v1.35.1"
+    container_ports = {"http": 8025, "smtp": 1025}
+    container_env = {"MP_MAX_MESSAGES": "0", "MP_DISABLE_VERSION_CHECK": "true", "MP_SMTP_DISABLE_RDNS": "true",
+                     "MP_QUIET": "true"}
+    binary_args = ("--smtp", "127.0.0.1:{smtp}", "--listen", "127.0.0.1:{http}", "--quiet", "--disable-version-check",
+                   "--smtp-disable-rdns", "--max", "0")
+    http_ports = ("http",)
+    ready_path = "/readyz"
 
     def __init__(self, address: str = "agent@example.test", *, name: str = "email", image: str = "axllent/mailpit:v1.35.1",
                  mailboxes: Mapping[str, Iterable[Mapping[str, Any]]] | None = None,
                  inbox: Iterable[Mapping[str, Any]] = (), binary: str | Sequence[str] | None = None,
                  timeout: float = 60.0, docker: str = "docker", record: bool = True, **kw: Any):
-        super().__init__(name, **kw)
+        # record: log what agent code sends over SMTP and asks Mailpit's API, through recording proxies
+        super().__init__(name, image=image, binary=binary, docker=docker, timeout=timeout, record=record, **kw)
         self.address = address.lower()
-        self.record = record  # log what agent code sends over SMTP and asks Mailpit's API, through recording proxies
-        self.image = image
-        self.binary = [binary] if isinstance(binary, str) else (list(binary) if binary else None)
-        self.timeout = timeout
-        self.docker = docker
         seeds: list[dict[str, Any]] = [{"to": self.address, **m} for m in inbox]
         for box, msgs in (mailboxes or {}).items():
             seeds += [{**m, "to": box} for m in msgs]
@@ -64,94 +67,40 @@ class Mailpit(Component):
             ("list_sent", {}),
             ("list_inbox", {}),
         ]
-        self._reset_handles()
 
-    def _reset_handles(self) -> None:
-        self._service: Service | None = None
-        self._snap_ids: dict[str, list[str]] = {}
+    def _reset_runtime(self) -> None:
+        super()._reset_runtime()
         self._at: dict[str, float] = {}  # Mailpit id -> simulated time, for mail sent through this component
-        self._final: dict[str, Any] | None = None
-        self._recorder: Recorder | None = None
-        self._proxies: dict[str, Any] = {}
 
-    def __deepcopy__(self, memo: dict[int, Any]) -> "Mailpit":
-        import copy
+    # -- lifecycle (the Adapter base starts and stops the server) ----------------------------------------------
+    def is_ready(self) -> bool:
+        """Mailpit answers ``/readyz`` with 200 once it takes mail."""
+        try:
+            return http("GET", self.url("http") + "/readyz", timeout=2).status == 200
+        except ServiceError:
+            return False
 
-        other = copy.copy(self)
-        other._tools = dict(self._tools)
-        other.examples = list(self.examples)
-        other.seeds = [dict(m) for m in self.seeds]
-        other._store = None
-        other._ctx = None
-        other._reset_handles()
-        return other
-
-    # -- lifecycle ---------------------------------------------------------
-    def provision(self, ctx: Any) -> None:
-        super().provision(ctx)
-        self._final = None
-        if self.binary:
-            self._service = Process(
-                [*self.binary, "--smtp", "127.0.0.1:{smtp}", "--listen", "127.0.0.1:{http}", "--quiet",
-                 "--disable-version-check", "--smtp-disable-rdns", "--max", "0"],
-                ports=("smtp", "http"), wait="http", timeout=self.timeout)
-        else:
-            self._service = Container(
-                self.image, {"smtp": 1025, "http": 8025}, wait="http", timeout=self.timeout, docker=self.docker,
-                env={"MP_MAX_MESSAGES": "0", "MP_DISABLE_VERSION_CHECK": "true", "MP_SMTP_DISABLE_RDNS": "true",
-                     "MP_QUIET": "true"},
-                ready=lambda c: self._ready(c.ports["http"]))
-        self._service.start()
-        deadline = time.monotonic() + self.timeout
-        while not self._ready(self._service.ports["http"]):
-            if time.monotonic() > deadline:
-                self.stop()
-                raise ServiceError("Mailpit didn't become ready")
-            time.sleep(0.1)
+    def prepare(self) -> None:
         s = State(self, "system")
         for m in self.seeds:
             self._send(s, sender=m["sender"].lower(), to=m["to"].lower(), subject=m.get("subject", ""),
                        body=m.get("body", ""))
-        if self.record:
-            ports = self._service.ports
-            self._recorder = Recorder(ctx, self.name)
-            self._proxies = {"smtp": self._recorder.smtp(("127.0.0.1", ports["smtp"])),
-                             "http": self._recorder.http(f"http://127.0.0.1:{ports['http']}", "mailpit",
-                                                         summaries.generic("mailpit"))}
 
-    @staticmethod
-    def _ready(port: int) -> bool:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/readyz", timeout=2) as r:
-                return r.status == 200
-        except (OSError, urllib.error.URLError):
-            return False
-
-    def stop(self) -> None:
-        """Keep a copy of the final mailboxes (for reports) and stop the server."""
-        if self._recorder is not None:
-            self._recorder.stop()
-            self._recorder = None
-        if self._service is not None:
-            if self._service.running:
-                try:
-                    self._final = self.dump()
-                except (OSError, ServiceError):
-                    self._final = None
-            final = self._final
-            self._service.stop()
-            self._reset_handles()
-            self._final = final
+    def start_recording(self, recorder: Recorder) -> None:
+        self.record_smtp("smtp")
+        self.record_http("http", "mailpit", summaries.generic("mailpit"))
 
     def environ(self) -> dict[str, str]:
         """``SMTP_HOST``/``SMTP_PORT`` for sending, ``MAILPIT_URL``/``MAILPIT_API_URL`` for reading (the recording
         proxies' addresses when ``record`` is on)."""
-        if self._service is None:
+        if not self.running:
             return {}
-        smtp = self._proxies["smtp"].port if self._proxies else self._service.ports["smtp"]
-        url = self._proxies["http"].url if self._proxies else f"http://127.0.0.1:{self._service.ports['http']}"
-        return {"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(smtp),
+        url = self.agent_url("http")
+        return {"SMTP_HOST": "127.0.0.1", "SMTP_PORT": str(self.agent_port("smtp")),
                 "MAILPIT_URL": url, "MAILPIT_API_URL": f"{url}/api/v1"}
+
+    def view(self) -> ViewSpec:
+        return ViewSpec(self.view_kind)
 
     # -- Mailpit's REST API --------------------------------------------------
     def api(self, method: str, path: str, body: Any = None) -> Any:
@@ -290,14 +239,11 @@ class Mailpit(Component):
         return out
 
     # -- snapshots and inspection ---------------------------------------------
-    def snapshot(self) -> str:
-        sid = super().snapshot()
-        self._snap_ids[sid] = [m["ID"] for m in self.messages()]
-        return sid
+    def capture(self) -> list[str]:
+        return [m["ID"] for m in self.messages()]
 
-    def restore(self, snapshot_id: str) -> None:
-        super().restore(snapshot_id)
-        keep = set(self._snap_ids[snapshot_id])
+    def restore_state(self, snap: list[str]) -> None:
+        keep = set(snap)
         current = [m["ID"] for m in self.messages()]
         extra = [i for i in current if i not in keep]
         if extra:
@@ -305,13 +251,10 @@ class Mailpit(Component):
         missing = keep - set(current)
         if missing:
             warnings.warn(f"Mailpit {self.name!r}: {len(missing)} message(s) deleted since the snapshot can't be "
-                          "brought back", stacklevel=2)
+                          "brought back", stacklevel=3)
 
-    def dump(self) -> dict[str, Any]:
+    def read_state(self) -> dict[str, Any]:
         """Every message, oldest first, without Mailpit's ids or times so two runs compare equal."""
-        if self._service is None:
-            return dict(self._final or {})
-        out = super().dump()
         summaries = list(reversed(self.messages()))
         index = {m.get("MessageID"): i for i, m in enumerate(summaries)}
         mails = []
@@ -322,8 +265,7 @@ class Mailpit(Component):
                           "cc": self._addrs(full.get("Cc")), "subject": full.get("Subject", ""),
                           "body": (full.get("Text") or "").replace("\r\n", "\n").rstrip("\n"),
                           "in_reply_to": index.get(reply_to, reply_to)})
-        out["emails"] = mails
-        return out
+        return {"emails": mails}
 
     def visible_to(self, handle: str) -> list[str]:
         s = State(self, "system")

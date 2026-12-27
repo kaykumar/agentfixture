@@ -11,7 +11,7 @@ Four decisions make that possible:
 3. **One folder per component**, owned by its maintainers, released on its own and tested only when it changes.
 4. **Tooling that does the boring parts:** scaffold, run with Studio, conformance tests and parity tests.
 
-> **Where v0.1 is today:** v0.1 ships as one distribution, `agentfixture`, so `pip install agentfixture` is all a user needs. The module boundaries are the ones below: `agentfixture.spec` is the contract, `agentfixture.sdk` is the component SDK, `agentfixture.testkit` is the conformance kit, and the runtime lives in `env`, `humans`, `guard` and `report`. Built-in components register through the same `agentfixture.components` entry point community packages use. `agentfixture new component NAME` already generates an out-of-tree package (§6). The split into separately published packages below happens once the spec settles.
+> **Where v0.1 is today:** v0.1 ships as one distribution, `agentfixture`, so `pip install agentfixture` is all a user needs. The module boundaries are the ones below: `agentfixture.spec` is the contract, `agentfixture.sdk` is the component SDK, `agentfixture.testkit` is the conformance kit (with `agentfixture.testkit.fake_docker`, a stand-in `docker` CLI for adapter tests), `agentfixture.adapters.sdk` is the adapter SDK (the `Adapter` base class plus the emulator runtime from `adapters/runtime.py`: `Container`, `Process`, readiness and HTTP helpers), and the runtime lives in `env`, `humans`, `guard` and `report`. Built-in components register through the same `agentfixture.components` entry point community packages use. `agentfixture new component NAME`, `new flavour NAME` and `new adapter NAME --image IMAGE --port PORT` already generate out-of-tree packages (§6). The split into separately published packages below happens once the spec settles.
 
 ## 1. Repository layout
 
@@ -127,7 +127,7 @@ conformance(brokerage, flavours="all")   # lifecycle, snapshot/restore, action l
 
 ### 3.3 Wrapper component
 
-Wrapped emulators don't produce our action log themselves. **The core's recording proxy does it for them.** Every request the agent sends to the emulator already passes through the proxy, so the wrapper only has to say how to name each request. (The proxy ships in `agentfixture.recorder` and the built-in adapters use it; the `Wrapper` helper below is still a sketch.)
+Wrapped emulators don't produce our action log themselves. **The core's recording proxy does it for them.** Every request the agent sends to the emulator already passes through the proxy, so the wrapper only has to say how to name each request. (The proxy ships in `agentfixture.recorder`. What ships today for wrappers is `agentfixture.adapters.sdk.Adapter`, a base class with class attributes for the image, ports and readiness path, hooks for state, snapshots and recording, and `agentfixture new adapter` to start one; see [WRITING_ADAPTERS.md](WRITING_ADAPTERS.md). The declarative `Wrapper` below is still a sketch.)
 
 ```python
 from agentfixture_sdk import Wrapper, Container, Op
@@ -200,7 +200,7 @@ agentfixture record --against sandbox --scrub-secrets    # optional: capture rea
 
 ## 7. What a new contributor reads
 
-1. `CONTRIBUTING.md`: the 10-minute path, from `agentfixture new` to an open PR.
+1. `CONTRIBUTING.md`: the 10-minute path, from `agentfixture new` to an open PR. For adapters, `docs/WRITING_ADAPTERS.md`.
 2. `docs/components/anatomy.md`: this structure, plus a walk-through of one real component.
 3. `docs/components/checklist.md`: what reviewers check, so nothing is a surprise.
 4. `good first component` issues: requested vendors with an existing engine, where only a flavour is needed.

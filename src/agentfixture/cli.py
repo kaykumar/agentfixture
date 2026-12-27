@@ -119,14 +119,25 @@ def cmd_components(args: argparse.Namespace) -> int:
 
 
 def cmd_new(args: argparse.Namespace) -> int:
-    from .scaffold import new_component, new_flavour
+    from .scaffold import new_adapter, new_component, new_flavour
 
     try:
+        adapter_opts = [o for o, v in (("--image", args.image), ("--port", args.port), ("--binary", args.binary),
+                                       ("--ready-path", args.ready_path)) if v is not None]
+        if args.kind != "adapter" and adapter_opts:
+            raise ValueError(f"{', '.join(adapter_opts)} {'is' if len(adapter_opts) == 1 else 'are'} for "
+                             "`agentfixture new adapter`")
+        if args.kind != "flavour" and (args.engine != "chat" or args.from_mcp):
+            raise ValueError("--engine and --from-mcp are for `agentfixture new flavour`")
         if args.kind == "flavour":
             path = new_flavour(args.name, Path(args.dir), engine=args.engine, from_mcp=args.from_mcp)
+        elif args.kind == "adapter":
+            if args.image is None or args.port is None:
+                raise ValueError("`agentfixture new adapter` needs --image (the emulator's Docker image) and --port "
+                                 "(the port it listens on inside the container)")
+            path = new_adapter(args.name, Path(args.dir), image=args.image, port=args.port,
+                               ready_path=args.ready_path or "/", binary=args.binary)
         else:
-            if args.engine != "chat" or args.from_mcp:
-                raise ValueError("--engine and --from-mcp are for `agentfixture new flavour`")
             path = new_component(args.name, Path(args.dir))
     except (ValueError, FileExistsError, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
@@ -533,15 +544,20 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("components", help="list installed components, including community ones")
     c.set_defaults(fn=cmd_components)
 
-    n = sub.add_parser("new", help="scaffold a new component or flavour package")
-    n.add_argument("kind", choices=["component", "flavour"])
-    n.add_argument("name", help="component or flavour name, e.g. robinhood or hubspot")
+    n = sub.add_parser("new", help="scaffold a new component, flavour or adapter package")
+    n.add_argument("kind", choices=["component", "flavour", "adapter"])
+    n.add_argument("name", help="component, flavour or adapter name, e.g. robinhood, hubspot or wiremock")
     n.add_argument("--dir", default=".", help="where to create the package (default: current directory)")
     n.add_argument("--engine", default="chat", metavar="ENGINE",
                    help="flavours: the engine underneath: chat, teams, slack, email, payments, bank, sql, crm, "
                         "or module:Class (default: chat)")
     n.add_argument("--from-mcp", metavar="SCHEMA.json",
                    help="flavours: a captured tools/list (agentfixture capture) to copy the tools from")
+    n.add_argument("--image", metavar="IMAGE", help="adapters: the emulator's Docker image, e.g. wiremock/wiremock:3.9.1")
+    n.add_argument("--port", type=int, metavar="N", help="adapters: the HTTP port the emulator listens on in the container")
+    n.add_argument("--ready-path", metavar="PATH",
+                   help="adapters: a path that answers once the emulator is ready, e.g. /health (default: /)")
+    n.add_argument("--binary", metavar="CMD", help="adapters: the command that runs the emulator locally, without Docker")
     n.set_defaults(fn=cmd_new)
 
     m = sub.add_parser("mcp", help="serve an environment's tools over MCP (stdio)")

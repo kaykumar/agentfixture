@@ -1,7 +1,8 @@
 # Contributing to agentfixture
 
 Thanks for helping. The most useful thing you can add is a **component**: a virtual version of a service
-that agents use, such as Robinhood, Salesforce, Jira, Shopify, Zendesk, an airline, or a hospital EHR.
+that agents use, such as Robinhood, Salesforce, Jira, Shopify, Zendesk, an airline, or a hospital EHR. Where a
+good emulator already exists, an **adapter** that wraps it is the other way in.
 
 ## Add a component
 
@@ -39,6 +40,29 @@ component: `agentfixture new flavour hubspot --engine crm --from-mcp hubspot.too
 tools, guesses the mapping onto the engine and leaves a `VendorShape` for the vendor's ids, results and errors.
 See [docs/FLAVOURS.md](docs/FLAVOURS.md).
 
+## Add an adapter
+
+An adapter wraps an emulator that already exists (a Docker image or a local program), so each run gets its own
+copy with tools, snapshots, checks and a recording proxy. Like components, adapters are best published as separate
+packages, found through the same `agentfixture.components` entry point:
+
+```bash
+agentfixture new adapter wiremock --image wiremock/wiremock:3.9.1 --port 8080 --ready-path /__admin/health
+cd agentfixture-wiremock
+pip install -e '.[dev]'
+pytest                       # no Docker needed: a fake docker CLI and a stand-in server; the real-Docker test skips
+```
+
+The generated adapter is built on `agentfixture.adapters.sdk.Adapter`, which starts and stops the emulator, hands
+agent code its address through `run.environ()`, records what agent code sends it, keeps the final state and takes
+snapshots. You replace the generic tools with the emulator's real operations, say what its state is
+(`read_state()`) and make the stand-in answer like the real thing. The guide, with a worked example and a
+checklist, is [docs/WRITING_ADAPTERS.md](docs/WRITING_ADAPTERS.md).
+
+Adapters for widely used emulators can also come to this repo: open an issue first. They go in
+`src/agentfixture/adapters/`, keep the core's only dependency as pydantic (anything else behind an extra), and need
+unit tests that run without Docker plus a real-Docker test in `tests/integration/` (CI runs it).
+
 ## Work on the core
 
 ```bash
@@ -53,6 +77,7 @@ pytest
 - `src/agentfixture/sdk/` is the component SDK.
 - `src/agentfixture/env.py`, `humans.py`, `guard.py` and `report.py` are the runtime.
 - `src/agentfixture/components/` holds the built-in components.
+- `src/agentfixture/adapters/` holds the adapters; `adapters/sdk.py` is the adapter SDK.
 
 Keep the core's only dependency as pydantic. Optional features go behind extras (for example `agentfixture[mcp]`).
 Please add tests with every change. `pytest` should pass on Python 3.10 and later, and

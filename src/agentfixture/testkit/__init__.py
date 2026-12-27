@@ -5,6 +5,8 @@
 
     def test_conformance():
         conformance(MyComponent())
+
+Adapters can test their container mode without Docker with ``agentfixture.testkit.fake_docker``.
 """
 
 from __future__ import annotations
@@ -15,9 +17,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from .env import Env, MAX_TOOL_NAME
-from .humans import Human
-from .sdk.component import Component, ToolError
+from ..env import Env, MAX_TOOL_NAME
+from ..humans import Human
+from ..sdk.component import Component, ToolError
 
 _TOOL_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
