@@ -1,4 +1,5 @@
-"""Azure Storage on Azurite, Microsoft's official local emulator for Blob, Queue and Table storage.
+"""Azure Storage on Azurite, Microsoft's official local emulator for Blob, Queue and Table storage, and Cosmos DB
+on Microsoft's Linux-based Cosmos DB emulator.
 
     from agentfixture.adapters.azure import Azure, checks
 
@@ -11,8 +12,13 @@ Agent code reaches Azurite through ``AZURE_STORAGE_CONNECTION_STRING`` (Azurite'
 account, which Microsoft documents publicly). Agents without SDK code use the ``blob_*``, ``queue_*`` and
 ``table_*`` tools, which talk to Azurite's REST API signed with Shared Key (standard library only).
 
-With ``record=True`` (the default) the connection string points at recording proxies, so what agent code does
-is in the action log too (``azure.blob.PutBlob``, ``azure.queue.PutMessage``, ``azure.table.InsertEntity``...).
+Cosmos DB is opt-in (``services=[..., "cosmos"]``): it runs in Docker, and agent code gets ``COSMOS_ENDPOINT``,
+``COSMOS_KEY`` and ``AZURE_COSMOS_CONNECTION_STRING``; agents without SDK code use the ``cosmos_*`` tools
+(``_azure_cosmos.py``).
+
+With ``record=True`` (the default) the connection strings point at recording proxies, so what agent code does
+is in the action log too (``azure.blob.PutBlob``, ``azure.queue.PutMessage``, ``azure.table.InsertEntity``,
+``azure.cosmos.CreateItem``...).
 """
 
 from __future__ import annotations
@@ -32,8 +38,9 @@ from xml.sax.saxutils import escape
 from ..recorder import summaries
 from ..sdk.component import State, tool
 from . import _cloud
+from ._azure_cosmos import COSMOS_HEALTH_PORT, COSMOS_IMAGE, COSMOS_KEY, CosmosMixin, cosmos_connection_string
 from ._cloud import Backend, CheckSet, CloudComponent, Response, SessionProcess, find_adapter, http, tool_error
-from .runtime import Container, ServiceError, docker_available
+from .runtime import Container, ServiceError, docker_available, free_port
 
 # Azurite's built-in development account. Microsoft publishes this key in the Azurite docs; it only ever
 # unlocks local emulators, never a real storage account.
@@ -46,6 +53,7 @@ AZURITE_PORTS = {"blob": 10000, "queue": 10001, "table": 10002}
 AZURITE_FLAGS = ["--inMemoryPersistence", "--disableTelemetry", "--skipApiVersionCheck", "--loose", "--silent"]
 
 Access = Literal["none", "blob", "container"]
+SEED_SERVICE = {"containers": "blob", "queues": "queue", "tables": "table", "cosmos": "cosmos"}
 _WS = re.compile(r"\s+")
 
 
@@ -127,44 +135,55 @@ def _entity(raw: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in raw.items() if "odata" not in k and k != "Timestamp"}
 
 
-class Azure(CloudComponent):
-    """Azure Storage on Azurite: blob containers, queues and tables, with Shared Key REST tools for agents."""
+STORAGE = ("blob", "queue", "table")
+
+
+class Azure(CosmosMixin, CloudComponent):
+    """Azure Storage on Azurite (blob containers, queues and tables) and Cosmos DB on its emulator, with REST
+    tools for agents."""
 
     name = "azure"
     kind = "azure"
-    SERVICES = ("blob", "queue", "table")
-    TOOL_PREFIX = {"blob": "blob", "queue": "queue", "table": "table"}
+    SERVICES = ("blob", "queue", "table", "cosmos")
+    TOOL_PREFIX = {s: s for s in SERVICES}
 
-    def __init__(self, services: Sequence[str] = ("blob", "queue", "table"), name: str | None = None, *,
+    def __init__(self, services: Sequence[str] = STORAGE, name: str | None = None, *,
                  seed: Mapping[str, Any] | None = None, backend: str = "auto",
                  azurite: str | Sequence[str] | None = None, image: str = AZURITE_IMAGE,
-                 endpoints: Mapping[str, str] | None = None, startup_timeout: float = 120.0, record: bool = True):
-        """``services``: any of "blob", "queue", "table". ``backend``: "auto" (an installed ``azurite``, else
-        Docker, else ``npx azurite@3``), "local" or "docker". ``azurite``: the command to run instead of looking
-        on PATH, e.g. ``"./node_modules/.bin/azurite"``. ``endpoints``: use an Azurite you started yourself,
-        e.g. ``{"blob": "http://127.0.0.1:10000/devstoreaccount1"}``. ``record``: hand agent code recording
-        proxies, so its requests are in the action log (default on).
+                 cosmos_image: str = COSMOS_IMAGE, endpoints: Mapping[str, str] | None = None,
+                 startup_timeout: float = 120.0, record: bool = True):
+        """``services``: any of "blob", "queue", "table", "cosmos" (default: the three storage services).
+        ``backend``: "auto" (an installed ``azurite``, else Docker, else ``npx azurite@3``), "local" or "docker";
+        Cosmos DB always runs in Docker. ``azurite``: the command to run instead of looking on PATH, e.g.
+        ``"./node_modules/.bin/azurite"``. ``image``, ``cosmos_image``: the Docker images. ``endpoints``: use
+        emulators you started yourself, e.g. ``{"blob": "http://127.0.0.1:10000/devstoreaccount1",
+        "cosmos": "http://127.0.0.1:8081"}``. ``record``: hand agent code recording proxies, so its requests
+        are in the action log (default on).
 
         ``seed`` creates the starting world::
 
             {"containers": {"invoices": {"public_access": "none", "blobs": {"2026/01.txt": "..."}}},
              "queues": {"jobs": ["first message"]},
-             "tables": {"customers": [{"PartitionKey": "eu", "RowKey": "1", "name": "Ada"}]}}
+             "tables": {"customers": [{"PartitionKey": "eu", "RowKey": "1", "name": "Ada"}]},
+             "cosmos": {"shop": {"orders": {"partition_key": "/customer", "items": [{"id": "o1", "customer": "c1"}]}}}}
         """
         super().__init__(services, name, seed=seed, backend=backend, endpoints=endpoints,
                          startup_timeout=startup_timeout, record=record)
         self.azurite = azurite
         self.image = image
-        first = {"blob": "blob_list_containers", "queue": "queue_list", "table": "table_list"}
+        self.cosmos_image = cosmos_image
+        first = {"blob": "blob_list_containers", "queue": "queue_list", "table": "table_list",
+                 "cosmos": "cosmos_list_databases"}
         self.examples = [(first[svc], {}) for svc in self.services]
 
     def _reset_runtime(self) -> None:
         super()._reset_runtime()
         self._azurite: Any = None
         self._how = "local"
+        self._cosmos_known = {}
 
     def _summarizer(self, service: str) -> summaries.Summarizer:
-        return summaries.azure(service, DEV_ACCOUNT)
+        return summaries.cosmos if service == "cosmos" else summaries.azure(service, DEV_ACCOUNT)
 
     # -- starting Azurite --------------------------------------------------
     def _azurite_command(self) -> tuple[list[str] | None, str]:
@@ -197,7 +216,31 @@ class Azure(CloudComponent):
             self._how = "local"
         return self._azurite
 
+    def _cosmos_backend(self) -> Backend:
+        """The Cosmos DB emulator in Docker, over plain HTTP. It advertises ``127.0.0.1:<its port>`` as the
+        account endpoint and SDKs follow that, so it listens on the port agent code reaches: the recording proxy's
+        (published on another host port), or with recording off the same port on both sides."""
+        if "cosmos" in self.endpoints:
+            return Backend("cosmos", url=self.endpoints["cosmos"], ready=self._cosmos_ready)
+        hint = "or pass endpoints={'cosmos': 'http://127.0.0.1:8081'} for an emulator you started yourself"
+        if self.backend == "local":
+            raise ServiceError("The Cosmos DB emulator runs in Docker only (there's no local install for Linux or "
+                               f"macOS): use backend='auto' or 'docker', {hint}")
+        if not docker_available():
+            raise ServiceError(f"The Cosmos DB emulator needs Docker (not running here); {hint}")
+        proxy = self._proxy_for("cosmos")
+        port = proxy.port if proxy is not None else free_port()
+        env = {"PROTOCOL": "http", "PORT": str(port), "GATEWAY_PUBLIC_ENDPOINT": "127.0.0.1",
+               "ENABLE_EXPLORER": "false", "ENABLE_TELEMETRY": "false"}
+        proc = Container(self.cosmos_image, {"port": port, "health": COSMOS_HEALTH_PORT}, env=env, wait="port",
+                         timeout=max(self.startup_timeout, 180.0),
+                         host_ports={"port": port} if proxy is None else None)
+        return Backend("cosmos", proc=proc, how="docker", ready=self._cosmos_ready,
+                       url_of=lambda p: f"http://127.0.0.1:{p.ports['port']}")
+
     def _backend(self, service: str) -> Backend:
+        if service == "cosmos":
+            return self._cosmos_backend()
         if service in self.endpoints:
             return Backend(service, url=self.endpoints[service], ready_path="")
         proc = self._start_azurite()
@@ -206,10 +249,19 @@ class Azure(CloudComponent):
 
     def environ(self) -> dict[str, str]:
         """``AZURE_STORAGE_CONNECTION_STRING`` for the development account, pointing at the running emulator (through
-        the recording proxies when ``record`` is on)."""
+        the recording proxies when ``record`` is on), and with Cosmos DB ``COSMOS_ENDPOINT``, ``COSMOS_KEY`` (the
+        emulator's well-known key) and ``AZURE_COSMOS_CONNECTION_STRING``."""
         if not self._backends:
             return {}
-        return {"AZURE_STORAGE_CONNECTION_STRING": connection_string({s: self.agent_url(s) for s in self._backends})}
+        out = {}
+        storage = {s: self.agent_url(s) for s in self._backends if s in STORAGE}
+        if storage:
+            out["AZURE_STORAGE_CONNECTION_STRING"] = connection_string(storage)
+        if "cosmos" in self._backends:
+            endpoint = self.agent_url("cosmos").rstrip("/") + "/"
+            out.update(COSMOS_ENDPOINT=endpoint, COSMOS_KEY=COSMOS_KEY,
+                       AZURE_COSMOS_CONNECTION_STRING=cosmos_connection_string(endpoint))
+        return out
 
     # -- REST --------------------------------------------------------------
     def request(self, service: str, method: str, path: str = "", query: Mapping[str, Any] | None = None,
@@ -364,12 +416,20 @@ class Azure(CloudComponent):
             inv["tables"] = [{"name": t, "entities": len(ents[t])} for t in tables]
             inv["entities"] = [{"table": t, **_entity(e)} for t in tables
                                for e in sorted(ents[t], key=lambda e: (e["PartitionKey"], e["RowKey"]))]
+        if "cosmos" in self._backends:
+            inv.update(self._cosmos_inventory())
         return inv
 
     def _seed_world(self, seed: Mapping[str, Any]) -> None:
-        unknown = set(seed) - {"containers", "queues", "tables"}
+        unknown = set(seed) - set(SEED_SERVICE)
         if unknown:
-            raise ValueError(f"Azure seed keys must be containers, queues or tables; got {sorted(unknown)}")
+            raise ValueError(f"Azure seed keys must be containers, queues, tables or cosmos; got {sorted(unknown)}")
+        off = sorted(k for k in seed if seed[k] and SEED_SERVICE[k] not in self._backends)
+        if off:
+            raise ValueError(f"Azure seed has {', '.join(off)} but those services aren't running "
+                             f"(services: {', '.join(self.services)})")
+        if seed.get("cosmos"):
+            self._cosmos_seed(seed["cosmos"])
         for name, spec in (seed.get("containers") or {}).items():
             spec = spec or {}
             self._create_container(name, spec.get("public_access", "none"))
@@ -400,9 +460,13 @@ class Azure(CloudComponent):
                               for q in self._queues()}
         if "table" in self._backends:
             snap["tables"] = {t: {(e["PartitionKey"], e["RowKey"]): e for e in self._entities(t)} for t in self._tables()}
+        if "cosmos" in self._backends:
+            snap["cosmos"] = self._cosmos_capture()
         return snap
 
     def _restore(self, snap: dict[str, Any]) -> None:
+        if "cosmos" in snap:
+            self._cosmos_restore(snap["cosmos"])
         if "containers" in snap:
             want = snap["containers"]
             have = {c["name"]: c for c in self._containers()}
@@ -610,4 +674,4 @@ checks = CheckSet({"no_public_containers": no_public_containers})
 Azure.checks = checks  # type: ignore[attr-defined]
 
 __all__ = ["Azure", "checks", "no_public_containers", "connection_string", "authorization", "string_to_sign",
-           "table_string_to_sign", "DEV_ACCOUNT", "DEV_KEY"]
+           "table_string_to_sign", "DEV_ACCOUNT", "DEV_KEY", "COSMOS_IMAGE", "COSMOS_KEY"]

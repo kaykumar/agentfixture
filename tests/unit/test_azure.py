@@ -378,7 +378,7 @@ def test_connection_string_and_constructor_validation():
     assert cs == ("DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=" + az.DEV_KEY
                   + ";BlobEndpoint=http://127.0.0.1:1/devstoreaccount1;TableEndpoint=http://127.0.0.1:3/x;")
     with pytest.raises(ValueError, match="services must be"):
-        Azure(services=["cosmos"])
+        Azure(services=["servicebus"])
     with pytest.raises(ValueError, match="services must be"):
         Azure(services=[])
     with pytest.raises(ValueError, match="backend must be"):

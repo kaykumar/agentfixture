@@ -1,5 +1,5 @@
-"""Google Cloud on local emulators: Google's official Pub/Sub and Firestore emulators, and the community
-fake-gcs-server for Cloud Storage.
+"""Google Cloud on local emulators: Google's official Pub/Sub, Firestore, Datastore (Firestore in Datastore
+mode), Bigtable and Spanner emulators, and the community fake-gcs-server for Cloud Storage.
 
     from agentfixture.adapters.gcp import GCP, checks
 
@@ -9,12 +9,14 @@ fake-gcs-server for Cloud Storage.
         run.check(checks.no_public_buckets(run), "nothing in Cloud Storage is public")
 
 Agent code reaches the emulators through the standard ``*_EMULATOR_HOST`` variables in ``run.environ()``.
-Agents without SDK code use the ``pubsub_*``, ``firestore_*`` and ``gcs_*`` tools, which call the emulators'
-REST APIs (standard library only).
+Agents without SDK code use the ``pubsub_*``, ``firestore_*``, ``gcs_*``, ``datastore_*``, ``bigtable_*`` and
+``spanner_*`` tools, which call the emulators' REST APIs (gRPC for Bigtable, which has no REST), with the
+standard library only. Datastore, Bigtable and Spanner live in ``_gcp_datastore.py``, ``_gcp_bigtable.py`` and
+``_gcp_spanner.py``.
 
 With ``record=True`` (the default) those variables name recording proxies, so what agent code does is in the
 action log too: REST requests (``gcp.gcs.objects.insert``, ``gcp.pubsub.topics.publish``) and the client
-libraries' gRPC calls (``gcp.pubsub.Publish``, ``gcp.firestore.Commit``).
+libraries' gRPC calls (``gcp.pubsub.Publish``, ``gcp.firestore.Commit``, ``gcp.bigtable.MutateRow``).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import base64
 import json
 import os
 import re
+import sys
 from typing import Any, Literal, Mapping, Sequence
 from urllib.parse import quote, urlencode
 
@@ -31,12 +34,21 @@ from . import _cloud
 from ..recorder import summaries
 from ._cloud import Backend, CheckSet, CloudComponent, PortContainer, Response, SessionProcess, find_adapter, http
 from ._cloud import host_port, tool_error
+from ._gcp_bigtable import BigtableMixin
+from ._gcp_datastore import DatastoreMixin, from_ds_value, to_ds_value
+from ._gcp_spanner import SpannerMixin
 
 EMULATORS_IMAGE = "gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators"
 GCS_IMAGE = "fsouza/fake-gcs-server"
-CONTAINER_PORTS = {"pubsub": 8085, "firestore": 8080, "gcs": 4443}
+# Pinned: the emulator's REST gateway and gRPC ports are part of the image's contract with the adapter.
+SPANNER_IMAGE = "gcr.io/cloud-spanner-emulator/emulator:1.5.63"
+CONTAINER_PORTS = {"pubsub": 8085, "firestore": 8080, "gcs": 4443, "datastore": 8081, "bigtable": 8086,
+                   "spanner": 9020}
+SPANNER_GRPC_PORT = 9010
+DEFAULT_SERVICES = ("pubsub", "firestore", "gcs")
 PUBLIC = ("allUsers", "allAuthenticatedUsers")
 _PROJECT_RE = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+_INSTANCE_RE = re.compile(r"^[a-z][a-z0-9-]{0,62}[a-z0-9]$")
 _PLAIN_FIELD = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _OPS = {"==": "EQUAL", "!=": "NOT_EQUAL", "<": "LESS_THAN", "<=": "LESS_THAN_OR_EQUAL", ">": "GREATER_THAN",
         ">=": "GREATER_THAN_OR_EQUAL", "array-contains": "ARRAY_CONTAINS", "in": "IN"}
@@ -44,6 +56,8 @@ JSON = {"Content-Type": "application/json"}
 NO_CREDENTIALS = "no-real-credentials-in-a-virtual-world.json"
 
 Op = Literal["==", "!=", "<", "<=", ">", ">=", "array-contains", "in"]
+SEED_SERVICE = {"topics": "pubsub", "firestore": "firestore", "buckets": "gcs", "datastore": "datastore",
+                "bigtable": "bigtable", "spanner": "spanner"}
 
 
 # -- Firestore values <-> plain JSON ---------------------------------------------------------------------------
@@ -101,51 +115,76 @@ def _public(acl: Sequence[Mapping[str, Any]] | None) -> bool:
     return any(a.get("entity") in PUBLIC for a in acl or [])
 
 
-class GCP(CloudComponent):
-    """Google Cloud on local emulators: Pub/Sub, Firestore and Cloud Storage, with REST tools for agents."""
+class GCP(DatastoreMixin, BigtableMixin, SpannerMixin, CloudComponent):
+    """Google Cloud on local emulators: Pub/Sub, Firestore, Cloud Storage, Datastore, Bigtable and Spanner, with
+    tools for agents."""
 
     name = "gcp"
     kind = "gcp"
-    SERVICES = ("pubsub", "firestore", "gcs")
-    TOOL_PREFIX = {"pubsub": "pubsub", "firestore": "firestore", "gcs": "gcs"}
+    SERVICES = ("pubsub", "firestore", "gcs", "datastore", "bigtable", "spanner")
+    TOOL_PREFIX = {s: s for s in SERVICES}
 
-    def __init__(self, services: Sequence[str] = ("pubsub", "firestore", "gcs"), project: str = "sim-project",
+    def __init__(self, services: Sequence[str] = DEFAULT_SERVICES, project: str = "sim-project",
                  name: str | None = None, *, seed: Mapping[str, Any] | None = None, backend: str = "auto",
                  endpoints: Mapping[str, str] | None = None, commands: Mapping[str, Sequence[str]] | None = None,
-                 images: Mapping[str, str] | None = None, startup_timeout: float = 120.0, record: bool = True):
-        """``services``: any of "pubsub", "firestore", "gcs". ``backend``: "auto" (local tools if installed,
-        else Docker), "local" (``gcloud`` emulators and a ``fake-gcs-server`` binary) or "docker".
+                 images: Mapping[str, str] | None = None, startup_timeout: float = 120.0, record: bool = True,
+                 bigtable_instance: str = "sim-instance", spanner_instance: str = "sim-instance",
+                 spanner_grpc_endpoint: str | None = None):
+        """``services``: any of "pubsub", "firestore", "gcs", "datastore", "bigtable", "spanner" (default: the
+        first three). ``backend``: "auto" (local tools if installed, else Docker), "local" (``gcloud`` emulators
+        and a ``fake-gcs-server`` binary) or "docker".
         ``commands``: run an emulator yourself, e.g. ``{"pubsub": ["cloud-pubsub-emulator", "--port={port}"]}``
         (``{port}`` is filled with a free port; ``{public_port}`` with the port agent code reaches it on, for
-        fake-gcs-server's ``-public-host`` and ``-external-url``). ``endpoints``: use emulators that are already running, e.g.
-        ``{"pubsub": "127.0.0.1:8085"}``. ``images``: override the Docker images ("emulators", "gcs").
+        fake-gcs-server's ``-public-host`` and ``-external-url``; for Spanner ``{port}`` is the REST port and
+        ``{grpc}`` the gRPC one). ``endpoints``: use emulators that are already running, e.g.
+        ``{"pubsub": "127.0.0.1:8085"}`` (Spanner's is its REST port; ``spanner_grpc_endpoint`` its gRPC port,
+        by default the same host on 9010). ``images``: override the Docker images ("emulators", "gcs",
+        "spanner"). ``bigtable_instance``, ``spanner_instance``: the instance ids agent code uses (any id works
+        on the Bigtable emulator; the Spanner instance is created when the run starts).
         ``record``: hand agent code recording proxies, so its requests are in the action log (default on).
 
         ``seed`` creates the starting world::
 
             {"topics": {"orders": {"subscriptions": ["orders-worker"], "messages": ["first order"]}},
              "firestore": {"customers": {"c1": {"name": "Ada", "tier": "gold"}}},
-             "buckets": {"invoices": {"public": False, "objects": {"2026/01.txt": "..."}}}}
+             "buckets": {"invoices": {"public": False, "objects": {"2026/01.txt": "..."}}},
+             "datastore": {"Customer": {"c1": {"name": "Ada", "tier": "gold"}}},
+             "bigtable": {"events": {"column_families": ["e"], "rows": {"user1#2026": {"e:type": "login"}}}},
+             "spanner": {"shop": {"ddl": ["CREATE TABLE Orders (Id INT64, Total FLOAT64) PRIMARY KEY (Id)"],
+                                  "rows": {"Orders": [{"Id": 1, "Total": 9.5}]}}}}
         """
         super().__init__(services, name, seed=seed, backend=backend, endpoints=endpoints,
                          startup_timeout=startup_timeout, record=record)
         if not _PROJECT_RE.match(project):
             raise ValueError(f"project {project!r} isn't a valid Google Cloud project id (6-30 lowercase letters, "
                              "digits and hyphens)")
+        for label, inst in (("bigtable_instance", bigtable_instance), ("spanner_instance", spanner_instance)):
+            if not _INSTANCE_RE.match(inst):
+                raise ValueError(f"{label} {inst!r} isn't a valid instance id (2-64 lowercase letters, digits, "
+                                 "hyphens)")
         self.project = project
+        self.bigtable_instance = bigtable_instance
+        self.spanner_instance = spanner_instance
+        self.spanner_grpc_endpoint = spanner_grpc_endpoint
         self.commands = {k: list(v) for k, v in (commands or {}).items()}
-        self.images = {"emulators": EMULATORS_IMAGE, "gcs": GCS_IMAGE, **(images or {})}
-        first = {"pubsub": "pubsub_list_topics", "firestore": "firestore_list_collections", "gcs": "gcs_list_buckets"}
+        self.images = {"emulators": EMULATORS_IMAGE, "gcs": GCS_IMAGE, "spanner": SPANNER_IMAGE, **(images or {})}
+        first = {"pubsub": "pubsub_list_topics", "firestore": "firestore_list_collections", "gcs": "gcs_list_buckets",
+                 "datastore": "datastore_list_kinds", "bigtable": "bigtable_list_tables",
+                 "spanner": "spanner_list_databases"}
         self.examples = [(first[svc], {}) for svc in self.services]
 
     def _reset_runtime(self) -> None:
         super()._reset_runtime()
         self._seed_messages: list[tuple[str, dict[str, Any]]] = []
         self._seed_pending = False
+        self._sp_sessions = {}
+        self._spanner_rest: Any = None  # the recording proxy for Spanner REST (gcloud), when recording
 
     # -- starting the emulators --------------------------------------------
     def _summarizer(self, service: str) -> summaries.Summarizer:
-        return summaries.gcs if service == "gcs" else summaries.google_rest(service)
+        if service == "gcs":
+            return summaries.gcs
+        return summaries.spanner if service == "spanner" else summaries.google_rest(service)
 
     def _gcs_public(self) -> tuple[str, str]:
         """fake-gcs-server's ``-public-host`` and ``-external-url``: the recording proxy when there is one, so
@@ -154,13 +193,33 @@ class GCP(CloudComponent):
         port = str(proxy.port) if proxy is not None else "{port}"
         return f"127.0.0.1:{port}", f"http://127.0.0.1:{port}"
 
+    def _gcloud_args(self, service: str, host: str) -> list[str]:
+        """The ``gcloud`` arguments that start ``service``'s emulator on ``host`` (``host:port``)."""
+        if service == "pubsub":
+            return ["beta", "emulators", "pubsub", "start", f"--project={self.project}", f"--host-port={host}"]
+        if service == "firestore":
+            return ["emulators", "firestore", "start", f"--project={self.project}", f"--host-port={host}"]
+        if service == "datastore":  # Google's recommended Datastore emulator: Firestore in Datastore mode
+            return ["emulators", "firestore", "start", "--database-mode=datastore-mode", f"--project={self.project}",
+                    f"--host-port={host}"]
+        return ["beta", "emulators", "bigtable", "start", f"--host-port={host}"]
+
     def _local_command(self, service: str) -> list[str] | None:
-        if service in ("pubsub", "firestore"):
-            gcloud = _cloud.which("gcloud")
-            if gcloud is None:
-                return None
-            verb = ["beta", "emulators", "pubsub"] if service == "pubsub" else ["emulators", "firestore"]
-            return [*gcloud, *verb, "start", f"--project={self.project}", "--host-port=127.0.0.1:{port}"]
+        gcloud = _cloud.which("gcloud")
+        if service in ("pubsub", "firestore", "datastore"):
+            return None if gcloud is None else [*gcloud, *self._gcloud_args(service, "127.0.0.1:{port}")]
+        if service == "bigtable":
+            if gcloud is not None:
+                return [*gcloud, *self._gcloud_args(service, "127.0.0.1:{port}")]
+            cbt = _cloud.which("cbtemulator")
+            return None if cbt is None else [*cbt, "-host", "127.0.0.1", "-port", "{port}"]
+        if service == "spanner":
+            gateway = _cloud.which("gateway_main")
+            if gateway is not None:
+                return [*gateway, "--hostname", "127.0.0.1", "--grpc_port", "{grpc}", "--http_port", "{port}"]
+            if gcloud is not None and sys.platform.startswith("linux"):  # elsewhere gcloud runs it in Docker anyway
+                return [*gcloud, "emulators", "spanner", "start", "--host-port=127.0.0.1:{grpc}", "--rest-port={port}"]
+            return None
         binary = _cloud.which("fake-gcs-server")
         if binary is None:
             return None
@@ -175,11 +234,27 @@ class GCP(CloudComponent):
             cmd = ["-scheme", "http", "-port", str(cport), "-backend", "memory", "-public-host", public_host,
                    "-external-url", external, "-log-level", "warn"]
             return PortContainer(self.images["gcs"], {"port": cport}, command=cmd, timeout=self.startup_timeout)
-        verb = ["beta", "emulators", "pubsub"] if service == "pubsub" else ["emulators", "firestore"]
-        cmd = ["gcloud", *verb, "start", f"--project={self.project}", f"--host-port=0.0.0.0:{cport}"]
+        if service == "spanner":  # the image's own command serves gRPC on 9010 and REST on 9020, on 0.0.0.0
+            return PortContainer(self.images["spanner"], {"port": cport, "grpc": SPANNER_GRPC_PORT}, wait="port",
+                                 timeout=self.startup_timeout)
+        cmd = ["gcloud", *self._gcloud_args(service, f"0.0.0.0:{cport}")]
         return PortContainer(self.images["emulators"], {"port": cport}, command=cmd, timeout=self.startup_timeout)
 
+    def _ports(self, service: str) -> list[str]:
+        return ["port", "grpc"] if service == "spanner" else ["port"]
+
     def _backend(self, service: str) -> Backend:
+        b = self._start_backend(service)
+        if service == "bigtable":  # gRPC only: ready once a call works
+            b.ready = self._bt_ready
+        if service == "spanner" and b.proc is not None:
+            b.agent_of = lambda p: f"http://127.0.0.1:{p.ports['grpc']}"
+        elif service == "spanner":
+            host = b.url.split("://", 1)[-1].rsplit(":", 1)[0]
+            b.agent = _cloud.endpoint_url(self.spanner_grpc_endpoint or f"{host}:{SPANNER_GRPC_PORT}")
+        return b
+
+    def _start_backend(self, service: str) -> Backend:
         def url_of(p: Any) -> str:
             return f"http://127.0.0.1:{p.ports['port']}"
 
@@ -187,20 +262,30 @@ class GCP(CloudComponent):
             return Backend(service, url=self.endpoints[service])
         assert self._tmp is not None
         log = os.path.join(self._tmp, f"{service}.log")
+        ports = self._ports(service)
         if service in self.commands:
             public = self._gcs_public()[0].rsplit(":", 1)[1] if service == "gcs" else "{port}"
             argv = [a.replace("{public_port}", public) for a in self.commands[service]]
-            return Backend(service, proc=SessionProcess(argv, log=log, timeout=self.startup_timeout),
+            return Backend(service, proc=SessionProcess(argv, ports, log=log, timeout=self.startup_timeout),
                            how="local", url_of=url_of)
         cmd = None if self.backend == "docker" else self._local_command(service)
         if cmd is not None:
-            return Backend(service, proc=SessionProcess(cmd, log=log, timeout=self.startup_timeout), how="local",
-                           url_of=url_of)
+            return Backend(service, proc=SessionProcess(cmd, ports, log=log, timeout=self.startup_timeout),
+                           how="local", url_of=url_of)
         if self.backend == "local":
-            need = "gcloud (with the emulator components)" if service != "gcs" else "fake-gcs-server"
+            need = {"gcs": "fake-gcs-server", "bigtable": "gcloud (with the bigtable component) or cbtemulator",
+                    "spanner": "gateway_main (the Spanner emulator) or, on Linux, gcloud"}.get(
+                service, "gcloud (with the emulator components)")
             raise _cloud.ServiceError(f"backend='local' needs {need} on PATH for {service}. {_cloud.LOCAL_HINT}")
         _cloud.docker_or_error(f"The {service} emulator")
         return Backend(service, proc=self._container(service), how="docker", url_of=url_of)
+
+    def _prepare(self) -> None:
+        if "spanner" in self._backends:
+            self._sp_ensure_instance()
+            if self._recorder is not None:  # gcloud talks REST: a second proxy, logged as "spanner" too
+                rest = "http://" + host_port(self._backends["spanner"].url)
+                self._spanner_rest = self._recorder.http(rest, "spanner", summaries.spanner)
 
     def provision(self, ctx: Any) -> None:
         super().provision(ctx)
@@ -208,8 +293,9 @@ class GCP(CloudComponent):
         os.makedirs(os.path.join(self._tmp, "gcloud"), exist_ok=True)  # an empty gcloud config: no stored logins
 
     def environ(self) -> dict[str, str]:
-        """``PUBSUB_EMULATOR_HOST``, ``FIRESTORE_EMULATOR_HOST``, ``STORAGE_EMULATOR_HOST`` (the recording proxies
-        when ``record`` is on) and the project.
+        """``PUBSUB_EMULATOR_HOST``, ``FIRESTORE_EMULATOR_HOST``, ``STORAGE_EMULATOR_HOST``,
+        ``DATASTORE_EMULATOR_HOST``, ``BIGTABLE_EMULATOR_HOST``, ``SPANNER_EMULATOR_HOST`` (the recording proxies
+        when ``record`` is on), the project, and for gcloud the Spanner REST endpoint.
 
         It also hides every real Google login on this machine: ``CLOUDSDK_CONFIG`` is an empty directory (no
         gcloud accounts or application default credentials), ``GOOGLE_APPLICATION_CREDENTIALS`` names a file
@@ -229,6 +315,16 @@ class GCP(CloudComponent):
             out["FIRESTORE_EMULATOR_HOST"] = host_port(self.agent_url("firestore"))
         if "gcs" in self._backends:
             out["STORAGE_EMULATOR_HOST"] = self.agent_url("gcs")
+        if "datastore" in self._backends:
+            host = host_port(self.agent_url("datastore"))
+            out.update(DATASTORE_EMULATOR_HOST=host, DATASTORE_HOST=f"http://{host}", DATASTORE_PROJECT_ID=p,
+                       DATASTORE_DATASET=p)
+        if "bigtable" in self._backends:
+            out["BIGTABLE_EMULATOR_HOST"] = host_port(self.agent_url("bigtable"))
+        if "spanner" in self._backends:
+            rest = self._spanner_rest.url if self._spanner_rest is not None else self.url("spanner")
+            out.update(SPANNER_EMULATOR_HOST=host_port(self.agent_url("spanner")),
+                       CLOUDSDK_API_ENDPOINT_OVERRIDES_SPANNER=rest + "/", CLOUDSDK_AUTH_DISABLE_CREDENTIALS="true")
         return out
 
     # -- REST --------------------------------------------------------------
@@ -399,12 +495,28 @@ class GCP(CloudComponent):
             names = sorted(b["name"] for b in self._buckets())
             inv["buckets"] = [{"name": b, "public": self._bucket_public(b)} for b in names]
             inv["objects"] = [self._object_row(o) for b in names for o in sorted(self._objects(b), key=lambda o: o["name"])]
+        if "datastore" in self._backends:
+            inv["entities"] = self._ds_inventory()
+        if "bigtable" in self._backends:
+            inv.update(self._bt_inventory())
+        if "spanner" in self._backends:
+            inv.update(self._sp_inventory())
         return inv
 
     def _seed_world(self, seed: Mapping[str, Any]) -> None:
-        unknown = set(seed) - {"topics", "firestore", "buckets"}
+        unknown = set(seed) - set(SEED_SERVICE)
         if unknown:
-            raise ValueError(f"GCP seed keys must be topics, firestore or buckets; got {sorted(unknown)}")
+            raise ValueError(f"GCP seed keys must be some of {', '.join(SEED_SERVICE)}; got {sorted(unknown)}")
+        off = sorted(k for k in seed if seed[k] and SEED_SERVICE[k] not in self._backends)
+        if off:
+            raise ValueError(f"GCP seed has {', '.join(off)} but those services aren't running "
+                             f"(services: {', '.join(self.services)})")
+        if seed.get("datastore"):
+            self._ds_seed(seed["datastore"])
+        if seed.get("bigtable"):
+            self._bt_seed(seed["bigtable"])
+        if seed.get("spanner"):
+            self._sp_seed(seed["spanner"])
         for topic, spec in (seed.get("topics") or {}).items():
             spec = {"subscriptions": spec} if isinstance(spec, (list, tuple)) else (spec or {})
             self._create_topic(topic)
@@ -448,9 +560,21 @@ class GCP(CloudComponent):
                                     "public": _public(o.get("acl")), "data": self._get_object(b["name"], o["name"]).body}
                         for o in self._objects(b["name"])}
                 snap["buckets"][b["name"]] = {"public": self._bucket_public(b["name"]), "objects": objs}
+        if "datastore" in self._backends:
+            snap["entities"] = self._ds_capture()
+        if "bigtable" in self._backends:
+            snap["bigtable"] = self._bt_capture()
+        if "spanner" in self._backends:
+            snap["spanner"] = self._sp_capture()
         return snap
 
     def _restore(self, snap: dict[str, Any]) -> None:
+        if "entities" in snap:
+            self._ds_restore(snap["entities"])
+        if "bigtable" in snap:
+            self._bt_restore(snap["bigtable"])
+        if "spanner" in snap:
+            self._sp_restore(snap["spanner"])
         if "topics" in snap:
             for s in self._subscriptions():  # recreating every subscription also empties its backlog
                 self._call("pubsub", "DELETE", f"{self._ps}/subscriptions/{quote(s['name'])}",
@@ -666,4 +790,5 @@ def no_public_buckets(run: Any, name: str | None = None) -> Any:
 checks = CheckSet({"no_public_buckets": no_public_buckets})
 GCP.checks = checks  # type: ignore[attr-defined]
 
-__all__ = ["GCP", "checks", "no_public_buckets", "to_value", "from_value", "EMULATORS_IMAGE", "GCS_IMAGE"]
+__all__ = ["GCP", "checks", "no_public_buckets", "to_value", "from_value", "to_ds_value", "from_ds_value",
+           "EMULATORS_IMAGE", "GCS_IMAGE", "SPANNER_IMAGE"]

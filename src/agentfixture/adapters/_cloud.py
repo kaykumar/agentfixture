@@ -5,6 +5,7 @@ inventories for checks, and check helpers. Private: the public API lives in ``gc
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
 import re
@@ -70,16 +71,25 @@ def http_ready(url: str) -> bool:
         return False
 
 
-def wait_http(url: str, timeout: float, alive: Callable[[], bool] | None = None) -> None:
+def wait_until(ready: Callable[[], bool], what: str, timeout: float, alive: Callable[[], bool] | None = None) -> None:
+    """Poll ``ready()`` until it is true; ``alive()`` false (the emulator exited) or the timeout raise."""
     deadline = time.monotonic() + timeout
-    while not http_ready(url):
+    while not ready():
         if alive is not None and not alive():
-            raise ServiceError(f"The emulator exited before {url} answered")
+            raise ServiceError(f"The emulator exited before {what} answered")
         if time.monotonic() > deadline:
-            raise ServiceError(f"{url} didn't answer within {timeout:.0f}s")
+            raise ServiceError(f"{what} didn't answer within {timeout:.0f}s")
         time.sleep(0.2)
 
 
+def wait_http(url: str, timeout: float, alive: Callable[[], bool] | None = None) -> None:
+    wait_until(lambda: http_ready(url), url, timeout, alive)
+
+
+GRPC_STATUS = {1: "CANCELLED", 2: "UNKNOWN", 3: "INVALID_ARGUMENT", 4: "DEADLINE_EXCEEDED", 5: "NOT_FOUND",
+               6: "ALREADY_EXISTS", 7: "PERMISSION_DENIED", 8: "RESOURCE_EXHAUSTED", 9: "FAILED_PRECONDITION",
+               10: "ABORTED", 11: "OUT_OF_RANGE", 12: "UNIMPLEMENTED", 13: "INTERNAL", 14: "UNAVAILABLE",
+               15: "DATA_LOSS", 16: "UNAUTHENTICATED"}
 _STATUS_CODES = {400: "invalid_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
                  409: "already_exists", 412: "precondition_failed"}
 
@@ -103,7 +113,14 @@ def error_detail(body: str) -> str:
         msg = msg.get("value", "") if isinstance(msg, dict) else str(msg)
         code = err.get("code") if isinstance(err.get("code"), str) else err.get("status", "")
         return ": ".join(x for x in (code, msg.strip().splitlines()[0] if msg.strip() else "") if x) or text
-    return str(err) if err else text
+    if err:
+        return str(err)
+    if isinstance(data, dict) and isinstance(data.get("message"), str):  # grpc-gateway (Spanner), Cosmos DB
+        code = data.get("code")
+        code = GRPC_STATUS.get(code, str(code)) if isinstance(code, int) else (code or "")
+        first = data["message"].strip().splitlines()
+        return ": ".join(x for x in (code, first[0] if first else "") if x) or text
+    return text
 
 
 def tool_error(resp: Response, what: str) -> ToolError:
@@ -198,6 +215,12 @@ class Backend:
     how: str = "endpoint"  # "endpoint", "local" or "docker"
     ready_path: str = "/"
     url_of: Callable[[Service], str] | None = None  # the base URL once ``proc`` has started (ports are picked then)
+    # Where agent code is sent, when that isn't ``url``: the Spanner emulator serves REST (the adapter's tools) on
+    # one port and gRPC (the client libraries) on another. Set directly, or by ``agent_of`` once ``proc`` started.
+    agent: str = ""
+    agent_of: Callable[[Service], str] | None = None
+    # Readiness, when answering HTTP on ``url + ready_path`` isn't it (a gRPC-only emulator, a health port).
+    ready: Callable[["Backend"], bool] | None = None
 
 
 def endpoint_url(value: str) -> str:
@@ -355,16 +378,26 @@ class CloudComponent(Component):
                     alive = _alive(b.proc)
                 if b.url_of is not None:
                     b.url = b.url_of(b.proc)  # type: ignore[arg-type]
-                wait_http(b.url + b.ready_path, self.startup_timeout, alive)
-                if b.url.startswith("http://"):  # an https endpoint someone else runs isn't proxied
+                if b.agent_of is not None:
+                    b.agent = b.agent_of(b.proc)  # type: ignore[arg-type]
+                if b.ready is not None:
+                    wait_until(functools.partial(b.ready, b), f"{svc} at {b.url}", self.startup_timeout, alive)
+                else:
+                    wait_http(b.url + b.ready_path, self.startup_timeout, alive)
+                target = b.agent or b.url
+                if target.startswith("http://"):  # an https endpoint someone else runs isn't proxied
                     proxy = self._proxy_for(svc)
                     if proxy is not None:
-                        proxy.target = "http://" + host_port(b.url)
+                        proxy.target = "http://" + host_port(target)
+            self._prepare()
             if self.world_seed:
                 self._seed_world(self.world_seed)
         except BaseException:
             self.stop()
             raise
+
+    def _prepare(self) -> None:
+        """Called once every emulator answers, before seeding (create what the services need to exist)."""
 
     def stop(self) -> None:
         """Keep a final inventory (so checks still work after the run stops), then stop the emulators."""
@@ -398,8 +431,10 @@ class CloudComponent(Component):
     def agent_url(self, service: str) -> str:
         """The URL agent code should use for ``service``: the recording proxy's when ``record`` is on (requests
         through it are logged), else the emulator's."""
+        base = self.url(service)
+        base = self._backends[service].agent or base
         proxy = self._proxies.get(service)
-        return agent_url(self.url(service), proxy if proxy is not None and proxy.target else None)
+        return agent_url(base, proxy if proxy is not None and proxy.target else None)
 
     # -- state -----------------------------------------------------------
     def _inventory(self) -> dict[str, list[dict[str, Any]]]:  # pragma: no cover - interface

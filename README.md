@@ -395,8 +395,8 @@ with env.run() as run:
 | `Mailpit()` | [Mailpit](https://mailpit.axllent.org), with the same tools as `Email` | Docker or the `mailpit` binary |
 | `Backlot()` | [Backlot](https://github.com/brekkylab/backlot): Slack, Gmail, Drive, Teams, GitHub, Jira, Notion, Linear, HubSpot… | `pip install backlot` (Python 3.11+) |
 | `AWS(services)` | [Moto](https://github.com/getmoto/moto): S3, SQS, DynamoDB, IAM, EC2 and the rest of Moto | `pip install "agentfixture[aws]"` |
-| `GCP(services)` | Google's Pub/Sub and Firestore emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | Docker, or `gcloud` with its emulators |
-| `Azure(services)` | [Azurite](https://github.com/Azure/Azurite): Blob, Queue, Table | Node.js (`npx azurite`) or Docker |
+| `GCP(services)` | Google's Pub/Sub, Firestore, Datastore, Bigtable and Spanner emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | Docker, or `gcloud` with its emulators |
+| `Azure(services)` | [Azurite](https://github.com/Azure/Azurite): Blob, Queue, Table; the Cosmos DB emulator | Node.js (`npx azurite`) or Docker; Docker for Cosmos DB |
 
 The cloud adapters come with checks such as no public buckets or containers, no wildcard IAM and no admin
 ports open to the internet. Emulators are good at data (objects, messages, rows) and weak at control-plane
@@ -463,13 +463,13 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
 Teams and Salesforce with tool parity, one-line adapters for 18 agent frameworks, OpenEnv export, `agentfixture connect`, a
-pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure, whose recording proxies log
+pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud (with Datastore, Bigtable and Spanner) and Azure (with Cosmos DB), whose recording proxies log
 the requests agent code sends straight to an emulator. Next:
 
 - **Container-level isolation**, so an agent running in another process or container can't get around the guard.
 - **Join as a human in Env Studio**: type into the virtual Teams or inbox as one of the people while the agent works.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
-- **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
+- **More adapters**: the Service Bus emulator, Kubernetes (kind or k3s).
 - **More integrations**: TypeScript frameworks beyond MCP.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
