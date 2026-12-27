@@ -1,4 +1,8 @@
-"""The Microsoft Teams-compatible flavour over the Teams chat engine."""
+"""The Microsoft Teams-compatible flavour over the Teams chat engine.
+
+These tests check how vendor calls reach the engine, so they turn vendor shapes off and read the engine's
+results, ids and error codes. tests/unit/test_vendor_shapes.py covers the Graph-style results (the default).
+"""
 
 import json
 
@@ -7,7 +11,7 @@ import pytest
 from agentfixture import Env, Human, Scripted
 from agentfixture.cli import main
 from agentfixture.components import Chat, Teams
-from agentfixture.flavours import teams_compatible
+from agentfixture.flavours import teams_compatible as _teams_compatible
 from agentfixture.flavours.teams import MAP, SCHEMA, TeamsEngine
 from agentfixture.humans import message, reply, send_dm
 from agentfixture.parity import assert_parity, parity
@@ -17,6 +21,11 @@ from agentfixture.spec import Action
 from agentfixture.testkit import conformance
 
 TARGET = "agentfixture.flavours.teams:teams_compatible"
+
+
+def teams_compatible(*args, **kwargs):
+    kwargs.setdefault("vendor_shapes", False)
+    return _teams_compatible(*args, **kwargs)
 TEAMS = {"Support": ["general", "#refunds"], "Eng": ["ops"]}
 
 
@@ -272,7 +281,8 @@ def test_build_from_a_config_file(tmp_path):
         "components": {
             "teams": {
                 "component": TARGET,
-                "options": {"teams": {"Support": ["general", "refunds"]}, "members": {"Support/refunds": ["agent"]}},
+                "options": {"teams": {"Support": ["general", "refunds"]}, "members": {"Support/refunds": ["agent"]},
+                            "vendor_shapes": False},
                 "real": {"command": ["teams-mcp"], "env": {"TEAMS_TOKEN": "${TEAMS_TOKEN}"}},
             },
             "chat": "teams",  # the registry name still means the built-in component

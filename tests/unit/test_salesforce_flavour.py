@@ -78,7 +78,8 @@ def test_conformance():
 
 
 def test_vendor_calls():
-    with make_env().run() as run:
+    # the engine's results and ids, to check the routing (test_vendor_shapes.py covers Salesforce-style results)
+    with make_env(salesforce_compatible(vendor_shapes=False)).run() as run:
         objs = run.call("salesforce_search_objects", {"searchPattern": "acc"})
         assert [o["object"] for o in objs] == ["Account"]
         d = run.call("salesforce_describe_object", {"objectName": "Lead"})
@@ -122,7 +123,8 @@ def test_argument_errors_use_vendor_names():
             run.call("salesforce_create_record", {"objectName": "Lead", "data": "LastName=Lee"})
         with pytest.raises(ToolError) as e:
             run.call("salesforce_query", {"query": "SELECT Id FROM Account; DELETE FROM r"})
-        assert e.value.code == "invalid_query"
+        assert e.value.code == "MALFORMED_QUERY" and e.value.engine_code == "invalid_query"
+        assert run.actions.where(op="query").last().error.startswith("invalid_query:")  # the log keeps the engine's code
         with pytest.raises(ToolError, match="unknown_tool"):
             run.call("salesforce_mass_update", {})  # an engine tool the vendor surface doesn't offer
 
@@ -136,7 +138,7 @@ def test_custom_schema_drops_and_adds_tools():
     tools.append({"name": "salesforce_run_apex", "description": "Run anonymous Apex.",
                   "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}}})
     f = salesforce_compatible(schema={"tools": tools}, map={"add_note": ("add_note", {"recordId": "record_id"})},
-                              hide=["run_apex"])
+                              hide=["run_apex"], vendor_shapes=False)
     names = [t.name for t in f.tools()]
     assert "search_all" not in names and "add_note" in names and "run_apex" not in names
     with make_env(f).run() as run:

@@ -8,7 +8,7 @@
     },
     {
       "name": "slack_post_message",
-      "description": "Post a new message to a channel. Mention people with @handle.",
+      "description": "Post a new message to a channel. Mention people with <@USER_ID>.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -37,7 +37,7 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "user_id": {"type": "string", "description": "The person's handle."},
+          "user_id": {"type": "string", "description": "The ID of the user to message (see slack_get_users)."},
           "text": {"type": "string", "description": "The message text."}
         },
         "required": ["user_id", "text"]
@@ -45,7 +45,7 @@
     },
     {
       "name": "slack_get_users",
-      "description": "List the people in the workspace with their handles, names and roles.",
+      "description": "List the people in the workspace with their IDs, names and titles.",
       "inputSchema": {"type": "object", "properties": {}}
     }
   ]

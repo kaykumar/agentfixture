@@ -40,6 +40,7 @@ from pydantic import ValidationError
 
 from ..spec import Action, ToolSpec, ViewSpec
 from .component import Component, StateView, ToolError
+from .vendor import ShapeContext, VendorIds, VendorShape
 
 MAX_EXPOSED_NAME = 64
 _VENDOR_NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
@@ -178,6 +179,7 @@ class Flavour(Component):
         hide: Iterable[str] | None = None,
         examples: Iterable[tuple[str, dict[str, Any]]] | None = None,
         summary: str | None = None,
+        shape: VendorShape | None = None,
     ):
         if not isinstance(engine, Component):
             raise TypeError(f"flavour() needs an engine component instance, got {type(engine).__name__}")
@@ -195,6 +197,14 @@ class Flavour(Component):
         self._routes: dict[str, _Route] = {}
         self._build(tools, dict(map or {}), dict(descriptions or {}), set(hide or ()))
         self.examples = list(examples) if examples is not None else self._translated_examples()
+        if shape is not None and not isinstance(shape, VendorShape):
+            raise TypeError(f"shape must be a VendorShape, got {type(shape).__name__}")
+        self.shape = shape
+        if shape is not None:
+            stray = sorted(set(shape.results) - set(self._routes))
+            if stray:
+                raise ValueError(f"shape.results names tools this flavour doesn't offer: {', '.join(stray)}")
+        self.vendor_ids = VendorIds(shape.ids if shape else {})
 
     # -- building the vendor surface ------------------------------------------------------------------
     def _build(self, tools: Iterable[Any] | None, raw_map: dict[str, MapValue], descriptions: dict[str, str],
@@ -340,7 +350,10 @@ class Flavour(Component):
             for vname, r in self._routes.items():
                 if r.map.engine == tool:
                     vargs = r.map.untranslate(args)
-                    if vargs is not None:
+                    props = r.spec.input_schema.get("properties")
+                    required = set(r.spec.input_schema.get("required", []))
+                    # skip examples the vendor's arguments can't express
+                    if vargs is not None and (props is None or set(vargs) <= set(props)) and required <= set(vargs):
                         out.append((vname, vargs))
                     break
         return out
@@ -348,6 +361,7 @@ class Flavour(Component):
     # -- lifecycle --------------------------------------------------------------------------------
     def provision(self, ctx: Any) -> None:
         self._ctx = ctx
+        self.vendor_ids = VendorIds(self.shape.ids if self.shape else {})  # ids are per run
         self.engine.provision(ctx)
         self._store = self.engine._store
         self.rng = self.engine.rng
@@ -382,7 +396,11 @@ class Flavour(Component):
         *,
         log_as: tuple[str, dict[str, Any]] | None = None,
     ) -> Any:
-        """Call a vendor tool. People and scripts (any actor but the agent) may also use the engine's tool names."""
+        """Call a vendor tool. People and scripts (any actor but the agent) may also use the engine's tool names.
+
+        With a vendor shape, vendor ids in the arguments become engine ids, and the agent gets the vendor's
+        result shape and error body. The action log keeps the engine's result and error code.
+        """
         eng = self.engine
         if eng._store is None:
             raise RuntimeError(f"Component {self.name!r} isn't running; use it inside env.run()")
@@ -390,15 +408,27 @@ class Flavour(Component):
         op, logged = log_as if log_as is not None else (tool, raw)
         if actor != "agent" and tool in eng._tools:
             return eng.call(tool, raw, actor, log_as=log_as)
+        if self.shape is None:
+            return self._call_vendor(tool, raw, actor, op, logged)
+        cx = ShapeContext(self, tool, raw, actor)
+        try:
+            result = self._call_vendor(tool, raw, actor, op, logged)
+        except ToolError as e:
+            raise self.shape.shape_error(e, cx) from None
+        return self.shape.shape_result(result, cx)
+
+    def _call_vendor(self, tool: str, raw: dict[str, Any], actor: str, op: str, logged: dict[str, Any]) -> Any:
+        eng = self.engine
+        args = self.vendor_ids.inbound(raw, self.shape.scan) if self.shape is not None else raw
         if tool in self._tools:
-            return super().call(tool, raw, actor, log_as=log_as)
+            return super().call(tool, args, actor, log_as=(op, logged))
         route = self._routes.get(tool)
         if route is None:
             err = ToolError("unknown_tool", f"{self.name} has no tool {tool!r}. Tools: {', '.join(self.tool_names())}")
             eng._record(op, logged, None, err, False, actor)
             raise err
         try:
-            engine_args = self._translate(route, raw)
+            engine_args = self._translate(route, args)
         except ToolError as e:
             eng._record(op, logged, None, e, False, actor)
             raise
@@ -406,6 +436,20 @@ class Flavour(Component):
             eng._record(op, logged, None, ToolError("internal_error", repr(e)), False, actor)
             raise
         return eng.call(route.map.engine, engine_args, actor, log_as=(op, logged))
+
+    # -- vendor ids ---------------------------------------------------------------------------------
+    def vendor_id(self, kind: str, engine_id: str, **hint: Any) -> str:
+        """The vendor id this run gives an engine id (``slack.vendor_id("channel", "general")``).
+
+        Works during a run; the id is then accepted in arguments like any id the agent was given.
+        """
+        if self._ctx is None:
+            raise RuntimeError(f"Component {self.name!r} isn't running; vendor ids are made per run")
+        return self.vendor_ids.to_vendor(kind, engine_id, ShapeContext(self), **hint)
+
+    def engine_id(self, vendor_id: str, kind: str | None = None) -> str:
+        """The engine id behind a vendor id this run handed out (anything else comes back unchanged)."""
+        return self.vendor_ids.to_engine(kind, vendor_id)
 
     def _translate(self, route: _Route, raw: dict[str, Any]) -> dict[str, Any]:
         tm = route.map
@@ -455,7 +499,8 @@ class Flavour(Component):
         if route is None:
             return action
         try:
-            args = route.map.translate(action.args)
+            raw = self.vendor_ids.inbound(action.args, self.shape.scan) if self.shape is not None else action.args
+            args = route.map.translate(raw)
         except Exception:
             args = action.args
         return Action(action.seq, action.t, action.component, route.map.engine, args, action.result,
@@ -494,6 +539,7 @@ def flavour(
     hide: Iterable[str] | None = None,
     examples: Iterable[tuple[str, dict[str, Any]]] | None = None,
     summary: str | None = None,
+    shape: VendorShape | None = None,
 ) -> Flavour:
     """Make ``engine`` (a component instance) look like ``vendor``'s tools.
 
@@ -506,6 +552,8 @@ def flavour(
     * ``hide``: tool names to leave out (engine tools or vendor tools).
     * ``name``: the component name in the run (default: ``vendor``). The run exposes ``<name>_<tool>``.
     * ``examples``: example calls for conformance (default: the engine's examples, translated).
+    * ``shape``: a ``VendorShape`` with the vendor's ids, result shapes and error bodies. Without it,
+      results, ids and errors are the engine's.
     """
     return Flavour(engine, vendor, tools=tools, map=map, descriptions=descriptions, name=name, hide=hide,
-                   examples=examples, summary=summary)
+                   examples=examples, summary=summary, shape=shape)

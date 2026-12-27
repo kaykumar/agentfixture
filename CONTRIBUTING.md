@@ -34,6 +34,11 @@ Then:
 Never put real credentials, real customer data, or calls to the real service in a component. The conformance
 kit runs your component with outbound network blocked.
 
+If an engine for the domain already exists (chat, CRM, payments...), a **flavour** is less work than a new
+component: `agentfixture new flavour hubspot --engine crm --from-mcp hubspot.tools.json` copies the vendor's
+tools, guesses the mapping onto the engine and leaves a `VendorShape` for the vendor's ids, results and errors.
+See [docs/FLAVOURS.md](docs/FLAVOURS.md).
+
 ## Work on the core
 
 ```bash

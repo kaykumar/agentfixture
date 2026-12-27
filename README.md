@@ -367,7 +367,9 @@ agentfixture parity myproject.flavours:crm --against vendor.tools.json   # exit 
 ```
 
 Slack-, Microsoft Teams- and Salesforce-compatible flavours ship in `agentfixture.flavours` (`slack_compatible`,
-`teams_compatible`, `salesforce_compatible`). Their schemas are illustrative, and they aren't affiliated with those vendors.
+`teams_compatible`, `salesforce_compatible`). Their results, ids and errors look like the vendor's (`{"ok": true, ...}`
+and `C0...` ids for Slack, 18-character ids for Salesforce). Their schemas are illustrative, and they aren't affiliated
+with those vendors. `agentfixture new flavour NAME --engine crm --from-mcp tools.json` starts your own.
 
 See [docs/FLAVOURS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/FLAVOURS.md).
 
@@ -462,12 +464,12 @@ See [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIB
 
 Shipped so far: the core (builder, runs, components SDK, humans, checks, the guard, MCP), six built-in
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
-Teams and Salesforce with tool parity, one-line adapters for 18 agent frameworks, OpenEnv export, `agentfixture connect`, a
+Teams and Salesforce with tool parity and vendor-shaped ids, results and errors, `agentfixture new flavour`, one-line adapters for 18 agent frameworks, OpenEnv export, `agentfixture connect`, a
 pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure, whose recording proxies log
 the requests agent code sends straight to an emulator, container-level isolation (`agentfixture isolate`), and joining a
 live run in Env Studio as one of the people. Next:
 
-- **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
+- **Vendor HTTP paths for flavours**, so code that calls the Slack, Graph or Salesforce REST API directly works against the fakes.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
 - **More integrations**: TypeScript frameworks beyond MCP.
 

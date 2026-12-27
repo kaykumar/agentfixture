@@ -37,6 +37,7 @@ TASK_STATUSES = ["Not Started", "In Progress", "Completed", "Waiting on someone 
 TASK_PRIORITIES = ["Low", "Normal", "High"]
 
 _AUDIT = {"id", "created_by", "last_modified_by"}
+_ALIASES = {"createdbyid": "createdby", "lastmodifiedbyid": "lastmodifiedby"}  # Salesforce's names for them
 
 
 def _norm(name: str) -> str:
@@ -416,8 +417,9 @@ class CRM(Component):
 
     @staticmethod
     def field_name(cls: type[Record], raw: str) -> str:
-        """``"StageName"`` or ``"stage_name"`` -> ``"stage_name"``."""
+        """``"StageName"`` or ``"stage_name"`` -> ``"stage_name"``. ``CreatedById`` and ``LastModifiedById`` work too."""
         key = _norm(str(raw))
+        key = _ALIASES.get(key, key)
         for fname in cls.model_fields:
             if _norm(fname) == key:
                 return fname

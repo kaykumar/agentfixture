@@ -291,12 +291,20 @@ def test_slack_example():
     with env(f).run() as run:
         names = [t["name"] for t in run.tools(include_world_tools=False)]
         assert names == [t["name"] for t in raw["tools"]]  # the run exposes the vendor's own names
-        run.call("slack_post_message", {"channel_id": "ops", "text": "hello", "unfurl_links": False})
-        assert run.call("slack_get_channel_history", {"channel_id": "ops"})[0]["text"] == "hello"
+        posted = run.call("slack_post_message", {"channel_id": "ops", "text": "hello", "unfurl_links": False})
+        assert posted["ok"] and posted["message"]["text"] == "hello"
+        history = run.call("slack_get_channel_history", {"channel_id": posted["channel"]})
+        assert history["messages"][0]["ts"] == posted["ts"]
+        users = run.call("slack_get_users")["members"]
+        assert [(u["name"], u["real_name"]) for u in users] == [("agent", "Agent")]
+        with pytest.raises(ToolError, match="user_not_found"):
+            run.call("slack_send_direct_message", {"user_id": "nobody", "text": "x"})
+        assert [c["name"] for c in run.call("slack_list_channels")["channels"]] == ["general", "ops"]
+    plain = slack_compatible(["general"], vendor_shapes=False)  # the engine's results
+    with env(plain).run() as run:
         assert run.call("slack_get_users") == [{"handle": "agent", "name": "Agent", "role": "AI agent under test"}]
         with pytest.raises(ToolError, match="unknown_person"):
             run.call("slack_send_direct_message", {"user_id": "nobody", "text": "x"})
-        assert [c["channel"] for c in run.call("slack_list_channels")] == ["general", "ops"]
 
 
 # -- mistakes flavour authors make get clear errors ---------------------------------------------------

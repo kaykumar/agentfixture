@@ -11,9 +11,14 @@ the file::
 The vendor-style tool names start with ``teams_``, so the schema is loaded with ``strip_prefix="teams_"`` and
 the component is called ``teams``: the run then exposes ``teams_send_channel_message`` and friends.
 
-Ids are the engine's: a team id is the team's name (``Support``), a channel id is the channel's name in its
-team (``general``), and chat and user ids are handles (``dana``). A one-on-one chat's id is the other person's
-handle. Results are the engine's, so messages name their channel as ``team/channel`` (``Support/general``).
+Results look like Microsoft Graph's: collections are ``{"value": [...]}``, messages are ``chatMessage``
+objects (``body.content``, ``from.user``, ``channelIdentity``, ``replyToId``), team and user ids are GUIDs,
+channel ids look like ``19:...@thread.tacv2``, chat ids like ``19:...@unq.gbl.spaces`` and message ids are
+millisecond timestamps. Errors are ``{"error": {"code": "NotFound", "message": ...}}``. The engine's ids are
+still accepted: a team's name (``Support``), a channel's name in its team (``general``) and handles (``dana``,
+also as a chat id). ``vendor_shapes=False`` gives the engine's results, ids and errors instead: messages then
+name their channel ``team/channel`` (``Support/general``).
+
 Group chats, reactions, editing and deleting messages aren't offered: the engine doesn't have them.
 """
 
@@ -25,6 +30,7 @@ from typing import Any, Callable, Iterable
 from ..components.chat import Channel, Message, Teams
 from ..sdk import State, ToolError, tool
 from ..sdk.flavour import Flavour, ToolMap, flavour, from_mcp_schema
+from ..sdk.vendor import IdKind, IdRequest, ShapeContext, VendorErrors, VendorShape, camel, guid
 from ..spec import Action
 
 SCHEMA = Path(__file__).parent / "schemas" / "teams.tools.json"
@@ -148,7 +154,9 @@ def _in_channel(**rename: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
         top = args.get("top")
         if top is not None and (isinstance(top, bool) or not isinstance(top, int)):
             raise ToolError("invalid_arguments", "top: Input should be a valid integer")
-        out = {"channel": f"{args.pop('team_id')}/{str(args.pop('channel_id')).lstrip('#')}"}
+        team, channel = str(args.pop("team_id")), str(args.pop("channel_id")).lstrip("#")
+        # a vendor channel id has already been turned into the engine's full "team/channel" id
+        out = {"channel": channel if channel.startswith(f"{team}/") else f"{team}/{channel}"}
         unsupported = sorted(k for k in args if k not in rename)
         if unsupported:  # only when a captured schema has arguments this mapping doesn't know
             raise ToolError("invalid_arguments", "; ".join(f"{k}: not supported by the virtual server" for k in unsupported))
@@ -158,7 +166,7 @@ def _in_channel(**rename: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return to_engine
 
 
-MAP = {
+MAP: dict[str, Any] = {
     "list_joined_teams": "list_teams",
     "list_channels": ("list_team_channels", {"team_id": "team"}),
     "list_channel_messages": ToolMap("read_channel", args=_in_channel(top="limit")),
@@ -173,17 +181,160 @@ MAP = {
 }
 
 
+# -- Microsoft Graph-style results ---------------------------------------------------------------------
+
+
+GUID = r"\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b"
+
+
+def _hex_id(template: str) -> Callable[[IdRequest], str]:
+    return lambda req: template.format(req.digest().hex()[:32])
+
+
+def _message_id(req: IdRequest) -> str:
+    """Graph message ids are the message's creation time in milliseconds."""
+    cx = req.context
+    msg = cx.state.get(Message, req.engine_id)
+    ms = int(cx.time(msg.at if msg else 0.0).timestamp() * 1000)
+    return str(ms + (req.number() or 0) % 1000 + req.attempt)
+
+
+def _user(cx: ShapeContext, handle: str) -> dict[str, Any]:
+    p = cx.people.get(handle)
+    return {"user": {"id": cx.vendor_id("user", handle), "displayName": p.name if p else handle,
+                     "userIdentityType": "aadUser"}}
+
+
+def _message(cx: ShapeContext, m: dict[str, Any]) -> dict[str, Any]:
+    msg = cx.state.get(Message, m["id"])
+    when = cx.iso(msg.at if msg else 0.0)
+    out: dict[str, Any] = {
+        "id": cx.vendor_id("message", m["id"]),
+        "replyToId": cx.vendor_id("message", m["reply_to"]) if m.get("reply_to") else None,
+        "messageType": "message",
+        "createdDateTime": when,
+        "lastModifiedDateTime": when,
+        "importance": "normal",
+        "from": _user(cx, m["author"]),
+        "body": {"contentType": "text", "content": m["text"]},
+    }
+    if m.get("channel"):
+        team = m["channel"].partition("/")[0]
+        out["channelIdentity"] = {"teamId": cx.vendor_id("team", team), "channelId": cx.vendor_id("channel", m["channel"])}
+    else:
+        other = m["to"] if m["author"] == cx.who else m["author"]
+        out["chatId"] = cx.vendor_id("chat", other)
+    out["mentions"] = [
+        {"id": i, "mentionText": (cx.people[h].name if h in cx.people else h),
+         "mentioned": _user(cx, h)}
+        for i, h in enumerate(msg.mentions if msg and msg.channel else [])
+    ]
+    if "replies" in m:
+        out["replies"] = [_message(cx, r) for r in m["replies"]]
+    return out
+
+
+def _value(items: list[Any]) -> dict[str, Any]:
+    return {"value": items}
+
+
+def _teams(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    return _value([{"id": cx.vendor_id("team", t["team"]), "displayName": t["team"], "description": None,
+                    "isArchived": False} for t in r])
+
+
+def _channels(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    return _value([{"id": cx.vendor_id("channel", c["id"]), "displayName": c["channel"],
+                    "description": c["topic"] or None, "membershipType": "standard"} for c in r])
+
+
+def _messages(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    return _value([_message(cx, m) for m in r])
+
+
+def _members(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    out = []
+    for m in r:
+        p = cx.people.get(m["handle"])
+        uid = cx.vendor_id("user", m["handle"])
+        out.append({"@odata.type": "#microsoft.graph.aadUserConversationMember", "id": uid, "roles": [],
+                    "displayName": m["name"], "userId": uid, "email": getattr(p, "email", None)})
+    return _value(out)
+
+
+def _users(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    out = []
+    for m in r:
+        p = cx.people.get(m["handle"])
+        email = getattr(p, "email", None)
+        out.append({"id": cx.vendor_id("user", m["handle"]), "displayName": m["name"], "jobTitle": m["role"] or None,
+                    "mail": email, "userPrincipalName": email})
+    return _value(out)
+
+
+def _chats(r: list[dict[str, Any]], cx: ShapeContext) -> dict[str, Any]:
+    out = []
+    for c in r:
+        last = _message(cx, c["last_message"])
+        out.append({
+            "id": cx.vendor_id("chat", c["chat_id"]), "topic": None, "chatType": "oneOnOne",
+            "lastUpdatedDateTime": last["createdDateTime"],
+            "members": [{"displayName": c["name"], "userId": cx.vendor_id("user", c["with"])}],
+            "lastMessagePreview": {"id": last["id"], "createdDateTime": last["createdDateTime"],
+                                   "body": last["body"], "from": last["from"]},
+        })
+    return _value(out)
+
+
+def _error_body(code: str, message: str, err: ToolError) -> dict[str, Any]:
+    return {"error": {"code": code, "message": message, "innerError": {"code": camel(err.code)}}}
+
+
+SHAPE = VendorShape(
+    ids={
+        "team": IdKind(guid(), fields=("team_id",), vendor_pattern=GUID),
+        "channel": IdKind(_hex_id("19:{}@thread.tacv2"), fields=("channel_id",),
+                          vendor_pattern=r"19:[0-9a-f]{32}@thread\.tacv2"),
+        "message": IdKind(_message_id, fields=("message_id",)),
+        "chat": IdKind(_hex_id("19:{}@unq.gbl.spaces"), fields=("chat_id",),
+                       vendor_pattern=r"19:[0-9a-f]{32}@unq\.gbl\.spaces"),
+        "user": IdKind(guid(), vendor_pattern=GUID),
+    },
+    results={
+        "list_joined_teams": _teams,
+        "list_channels": _channels,
+        "list_channel_messages": _messages,
+        "get_channel_message": lambda r, cx: _message(cx, r),
+        "send_channel_message": lambda r, cx: _message(cx, r),
+        "reply_to_channel_message": lambda r, cx: _message(cx, r),
+        "list_chats": _chats,
+        "list_chat_messages": _messages,
+        "send_chat_message": lambda r, cx: _message(cx, r),
+        "list_team_members": _members,
+        "list_users": _users,
+    },
+    errors=VendorErrors(_error_body, codes={
+        "*_not_found": "NotFound",
+        "unknown_person": "NotFound",
+        "not_a_member": "Forbidden",
+        "unknown_tool": "UnknownError",
+    }, default="BadRequest"),
+)
+
+
 def teams_compatible(
     teams: dict[str, Iterable[str]] | None = None,
     *,
     name: str = "teams",
     schema: Any = SCHEMA,
+    vendor_shapes: bool = True,
     **chat_options: Any,
 ) -> Flavour:
     """Microsoft Teams-compatible chat tools over the ``Teams`` engine.
 
     ``teams`` maps each team to its channels, as for ``Teams``: ``{"Support": ["general", "refunds"]}``.
     ``chat_options`` go to ``Chat`` (members, history...). Channel keys there are ``team/channel``.
+    ``vendor_shapes=False`` gives the engine's results, ids and errors instead of Graph-style ones.
     """
     teams = {t: [c.lstrip("#") for c in chs] for t, chs in (teams or {"General": ["general"]}).items()}
     examples: list[tuple[str, dict[str, Any]]] = [("list_joined_teams", {})]
@@ -204,4 +355,5 @@ def teams_compatible(
         map=MAP,
         examples=examples,
         summary="Microsoft Teams-compatible team chat (virtual): teams, channels, replies and one-on-one chats",
+        shape=SHAPE if vendor_shapes else None,
     )
