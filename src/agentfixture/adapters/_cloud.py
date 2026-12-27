@@ -13,9 +13,6 @@ import shutil
 import signal
 import subprocess
 import tempfile
-import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -23,68 +20,20 @@ from ..recorder import HTTPProxy, Recorder, agent_url, summaries
 from ..sdk.component import Component, ToolError
 from ..sdk.query import Query
 from ..spec import ViewSpec
-from .runtime import Container, Process, Service, ServiceError, docker_available, free_ports, wait_for_port
-
-# urllib honours HTTP(S)_PROXY; emulators are always local, so never send their traffic through a proxy.
-_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-
-@dataclass
-class Response:
-    status: int
-    headers: dict[str, str]
-    body: bytes
-
-    @property
-    def ok(self) -> bool:
-        return 200 <= self.status < 300
-
-    def json(self) -> Any:
-        return json.loads(self.body or b"{}")
-
-    @property
-    def text(self) -> str:
-        return self.body.decode("utf-8", errors="replace")
-
-
-def http(method: str, url: str, body: bytes | None = None, headers: Mapping[str, str] | None = None,
-         timeout: float = 15.0) -> Response:
-    """One HTTP request to an emulator. HTTP errors come back as a Response; a dead emulator raises ServiceError."""
-    req = urllib.request.Request(url, data=body, method=method, headers=dict(headers or {}))
-    try:
-        with _OPENER.open(req, timeout=timeout) as r:
-            return Response(r.status, {k.lower(): v for k, v in r.headers.items()}, r.read())
-    except urllib.error.HTTPError as e:
-        return Response(e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read() or b"")
-    except (urllib.error.URLError, OSError) as e:
-        reason = getattr(e, "reason", e)
-        raise ServiceError(f"The emulator at {url.split('?')[0]} didn't answer: {reason}") from None
-
-
-def http_ready(url: str) -> bool:
-    """True once something at ``url`` answers HTTP at all (any status). Docker accepts connections on a
-    published port before the app inside listens, so an open port alone doesn't mean ready."""
-    try:
-        http("GET", url, timeout=2)
-        return True
-    except ServiceError:
-        return False
-
-
-def wait_until(ready: Callable[[], bool], what: str, timeout: float, alive: Callable[[], bool] | None = None) -> None:
-    """Poll ``ready()`` until it is true; ``alive()`` false (the emulator exited) or the timeout raise."""
-    deadline = time.monotonic() + timeout
-    while not ready():
-        if alive is not None and not alive():
-            raise ServiceError(f"The emulator exited before {what} answered")
-        if time.monotonic() > deadline:
-            raise ServiceError(f"{what} didn't answer within {timeout:.0f}s")
-        time.sleep(0.2)
-
-
-def wait_http(url: str, timeout: float, alive: Callable[[], bool] | None = None) -> None:
-    wait_until(lambda: http_ready(url), url, timeout, alive)
-
+from .runtime import (  # noqa: F401 - Response, http, http_ready, wait_until and wait_http moved to runtime
+    Container,
+    Process,
+    Response,
+    Service,
+    ServiceError,
+    docker_available,
+    free_ports,
+    http,
+    http_ready,
+    wait_for_port,
+    wait_http,
+    wait_until,
+)
 
 GRPC_STATUS = {1: "CANCELLED", 2: "UNKNOWN", 3: "INVALID_ARGUMENT", 4: "DEADLINE_EXCEEDED", 5: "NOT_FOUND",
                6: "ALREADY_EXISTS", 7: "PERMISSION_DENIED", 8: "RESOURCE_EXHAUSTED", 9: "FAILED_PRECONDITION",

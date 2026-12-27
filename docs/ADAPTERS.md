@@ -24,6 +24,10 @@ All of them pass the conformance kit (`agentfixture.testkit.conformance`).
 Each one is registered as a component entry point (`agentfixture components` lists it) and can be
 imported from `agentfixture.adapters`.
 
+To wrap another emulator, start with `agentfixture new adapter NAME --image IMAGE --port PORT` and read
+[Writing an adapter](WRITING_ADAPTERS.md): the adapter SDK (`agentfixture.adapters.sdk`) does the lifecycle,
+snapshots and recording, so you describe the emulator and write its tools.
+
 | Component | Wraps | Started as | Needs |
 |---|---|---|---|
 | `postgres` | PostgreSQL | `postgres:16-alpine` container, or your local server (`dsn=`) | `pip install "agentfixture[postgres]"`, plus Docker or a local PostgreSQL |
@@ -805,7 +809,8 @@ The unit tests start each emulator without Docker:
 
 - **A stand-in `docker` CLI.** `make_docker` in `tests/unit/test_adapters_containers_fakes.py`
   answers `docker run` by starting a local server on the published port, so container mode really
-  runs.
+  runs. Adapters outside this repository get the same from `agentfixture.testkit.fake_docker` (see
+  [Writing an adapter](WRITING_ADAPTERS.md#testing)).
 - **A real PostgreSQL server** started from the machine's binaries. The tests skip when there are
   none.
 - **Small local servers that act like Mailpit and Backlot**, with the same command lines and API

@@ -406,6 +406,8 @@ behaviour (IAM evaluation, networking, quotas), so an agent that passes here sho
 account before it touches production.
 
 Reports show these components as `emulator`. See [docs/ADAPTERS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/ADAPTERS.md).
+To wrap another emulator, `agentfixture new adapter NAME --image IMAGE --port PORT` starts a package; see
+[docs/WRITING_ADAPTERS.md](https://github.com/kaykumar/agentfixture/blob/main/docs/WRITING_ADAPTERS.md).
 
 ## The safety net
 
