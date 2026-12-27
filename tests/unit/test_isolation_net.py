@@ -295,11 +295,14 @@ def test_relay_forwards_and_filters_peers(echo):
         assert talk(relay.port, b"abc") == b"ABC"
     finally:
         relay.stop()
-    dead = Relay(("127.0.0.1", free_port()), connect_timeout=1).start()
+    held = socket.socket()  # bound but not listening: connections are refused, and nothing else can take the port
+    held.bind(("127.0.0.1", 0))
+    dead = Relay(("127.0.0.1", held.getsockname()[1]), connect_timeout=1).start()
     try:
         assert talk(dead.port, b"x") == b""
     finally:
         dead.stop()
+        held.close()
     with pytest.raises(OSError):
         Relay(("127.0.0.1", 1), host="256.1.1.1").start()
 
