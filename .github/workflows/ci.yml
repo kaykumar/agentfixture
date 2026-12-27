@@ -32,8 +32,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
         python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        # GitHub's macOS runners are often short of capacity, so macOS runs the oldest and newest Python only.
+        include:
+          - { os: macos-latest, python: "3.10" }
+          - { os: macos-latest, python: "3.14" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

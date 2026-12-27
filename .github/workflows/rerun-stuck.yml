@@ -1,0 +1,63 @@
+name: Rerun stuck jobs
+
+# GitHub sometimes cancels a job because no hosted runner picked it up ("The job was not acquired by Runner...").
+# That usually hits macOS. Such a job ran no steps, so this reruns it. A real failure always ran steps and is left alone,
+# and so is a run someone cancelled (its conclusion is "cancelled", not "failure").
+
+on:
+  workflow_run:
+    workflows: [CI, Release]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Rerun jobs that never got a runner
+        run: |
+          set -euo pipefail
+          stuck() {
+            gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0)] | length'
+          }
+          failed_for_real() {
+            gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" \
+              --jq '[.jobs[] | select(.conclusion == "failure")] | length'
+          }
+          for attempt in 1 2 3; do
+            if [ "$(failed_for_real)" != "0" ]; then
+              echo "A job failed after running steps; not rerunning."; exit 0
+            fi
+            if [ "$(stuck)" = "0" ]; then
+              echo "No stuck jobs."; exit 0
+            fi
+            # A newer push to the same branch supersedes this run (releases run on a tag, so skip the check there).
+            if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
+              head=$(gh api "repos/$GH_REPO/commits/$BRANCH" --jq .sha 2>/dev/null || echo "")
+              if [ -n "$head" ] && [ "$head" != "$SHA" ]; then
+                echo "$BRANCH has moved on to $head; not rerunning."; exit 0
+              fi
+            fi
+            echo "Attempt $attempt: rerunning $(stuck) stuck job(s) in run $RUN_ID"
+            gh run rerun "$RUN_ID" --failed
+            sleep 60
+            # Reruns started with this token don't trigger workflow_run again, so wait here and check again.
+            while [ "$(gh run view "$RUN_ID" --json status --jq .status)" != "completed" ]; do sleep 60; done
+            if [ "$(gh run view "$RUN_ID" --json conclusion --jq .conclusion)" = "success" ]; then
+              echo "Run $RUN_ID passed."; exit 0
+            fi
+          done
+          echo "Still stuck after 3 reruns."
