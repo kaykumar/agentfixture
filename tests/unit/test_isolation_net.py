@@ -90,13 +90,20 @@ def free_port():
 
 def talk(port, data, host="127.0.0.1"):
     with socket.create_connection((host, port), timeout=5) as c:
-        c.sendall(data)
-        c.shutdown(socket.SHUT_WR)
+        try:
+            c.sendall(data)
+            c.shutdown(socket.SHUT_WR)
+        except TimeoutError:
+            raise
+        except OSError:  # the relay already dropped us (Linux: EPIPE, ECONNRESET or ENOTCONN)
+            return b""
         out = b""
         while True:
             try:
                 chunk = c.recv(65536)
-            except ConnectionResetError:  # closed with our bytes unread
+            except TimeoutError:  # a hang is a failure, not a drop
+                raise
+            except OSError:  # closed with our bytes unread
                 return out
             if not chunk:
                 return out
