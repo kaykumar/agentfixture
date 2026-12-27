@@ -261,6 +261,14 @@ class Silent(Behaviour):
     """Exists (has accounts, can be mentioned) but never acts."""
 
 
+class Live(Silent):
+    """Played by a real person from Env Studio: never acts on their own; you type for them in the page.
+
+    Studio lists ``Live()`` people first in its compose box. You can also step in as anyone else, whose own
+    behaviour keeps running.
+    """
+
+
 @dataclass
 class _Rule:
     trigger: Trigger
@@ -385,6 +393,7 @@ __all__ = [
     "Ctx",
     "Human",
     "LLM",
+    "Live",
     "Person",
     "Scripted",
     "Silent",

@@ -17,9 +17,9 @@ from importlib import import_module
 from importlib.metadata import entry_points
 from typing import Any
 
-from ._common import AgentTool, agent_tools, args_model
+from ._common import AgentTool, agent_tools, args_model, run_lock
 
-__all__ = ["FRAMEWORKS", "AgentTool", "agent_tools", "args_model", "available", "tools_for"]
+__all__ = ["FRAMEWORKS", "AgentTool", "agent_tools", "args_model", "available", "run_lock", "tools_for"]
 
 # format name -> "module:function". Module paths starting with "." are relative to this package.
 FRAMEWORKS: dict[str, str] = {

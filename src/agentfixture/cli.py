@@ -57,6 +57,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
         print(_style("so she didn't hear back within 15 minutes. That's the kind of thing agentfixture is for.", DIM))
     if studio is not None:
         print(f"\nEnv Studio is showing the run at {studio.url}")
+        print("Join in: pick a person in the box under the teams or email view and write to the agent.")
         _serve(studio, args.serve_for)
     return 0
 

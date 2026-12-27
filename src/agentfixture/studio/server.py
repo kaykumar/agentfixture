@@ -6,22 +6,29 @@ Routes:
 - ``/api/run``: the run so far as JSON
 - ``/api/events?after=N``: Server-Sent Events from event ``N`` on (``action``, ``finding``, ``checks``,
   ``done`` and ``reset``)
+- ``POST /api/act``: post, send a direct message or send an email as one of the run's people (live runs only)
 
-It only listens on 127.0.0.1 by default and only answers requests addressed to that host.
+It only listens on 127.0.0.1 by default and only answers requests addressed to that host. ``/api/act`` also needs
+the per-server token embedded in the page (``X-Studio-Token``), ``Content-Type: application/json`` and, when the
+browser sends one, an ``Origin`` of the Studio server itself.
 """
 
 from __future__ import annotations
 
+import hmac
 import json
+import secrets
+import socketserver
 import threading
 import time
 from http import HTTPStatus
-import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import parse_qs, urlsplit
 
+from ..integrations._common import run_lock
+from ..sdk import ToolError
 from .data import action_dict, jsonable, load_run, render_html, run_header
 
 if TYPE_CHECKING:
@@ -29,6 +36,20 @@ if TYPE_CHECKING:
     from ..spec import Action
 
 KEEPALIVE_SECONDS = 15.0
+MAX_BODY = 64 * 1024  # bytes in one /api/act request
+LIMITS = {"person": 100, "component": 100, "channel": 200, "to": 320, "subject": 300, "text": 10_000}
+COMPOSE_KINDS = ("chat", "email")  # component kinds Studio can post into as a person
+
+
+class ActError(Exception):
+    """Studio refused to act as a person: bad input, an unknown person or component, or no live run."""
+
+    def __init__(self, status: int, code: str, message: str):
+        self.status, self.code, self.message = status, code, message
+        super().__init__(f"{code}: {message}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"error": self.code, "message": self.message}
 
 
 class Feed:
@@ -102,11 +123,25 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:  # keep the terminal quiet
         pass
 
+    def _names(self) -> set[str]:
+        return {str(self.server.server_address[0]), "127.0.0.1", "localhost"}
+
     def _host_ok(self) -> bool:
         host = (self.headers.get("Host") or "").lower()
         port = self.server.server_address[1]
-        names = {self.server.server_address[0], "127.0.0.1", "localhost"}
+        names = self._names()
         return host in names or host in {f"{n}:{port}" for n in names}
+
+    def _origin_ok(self) -> bool:
+        """No Origin (not a browser, or a same-origin GET) or this server's own origin."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        port = self.server.server_address[1]
+        return origin.lower() in {f"http://{n}:{port}" for n in self._names()}
+
+    def _json(self, status: int, payload: Any) -> None:
+        self._send(status, json.dumps(payload, default=str).encode(), "application/json")
 
     def _send(self, status: int, body: bytes, ctype: str) -> None:
         self.send_response(status)
@@ -125,7 +160,7 @@ class _Handler(BaseHTTPRequestHandler):
         studio = self.server.studio
         if url.path in ("/", "/index.html"):
             studio._seen_client.set()
-            page = render_html(studio.feed.snapshot()).encode("utf-8")
+            page = render_html(studio._page_data()).encode("utf-8")
             self._send(HTTPStatus.OK, page, "text/html; charset=utf-8")
         elif url.path == "/api/run":
             self._send(HTTPStatus.OK, json.dumps(studio.feed.snapshot(), default=str).encode(), "application/json")
@@ -142,6 +177,60 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.NO_CONTENT, b"", "image/x-icon")
         else:
             self._send(HTTPStatus.NOT_FOUND, b"Not found", "text/plain")
+
+    def do_POST(self) -> None:
+        self.close_connection = True  # one request per connection keeps error handling simple
+        if not self._host_ok():
+            self._json(HTTPStatus.FORBIDDEN, {"error": "bad_host", "message": "Env Studio only answers requests to 127.0.0.1."})
+            return
+        if urlsplit(self.path).path != "/api/act":
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not_found", "message": "Not found"})
+            return
+        try:
+            payload = self._act_payload()
+            result, seq = self.server.studio._act(**payload)
+        except ActError as e:
+            self._json(e.status, e.to_dict())
+            return
+        except ToolError as e:  # the component refused (not a member, bad address...); it's in the action log
+            self._json(HTTPStatus.UNPROCESSABLE_ENTITY, e.to_dict())
+            return
+        except Exception as e:  # a bug in a component shouldn't leave the page without an answer
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "internal_error", "message": repr(e)})
+            return
+        self._json(HTTPStatus.OK, {"ok": True, "seq": seq, "result": jsonable(result)})
+
+    def _act_payload(self) -> dict[str, Any]:
+        """Check the request (live run, origin, content type, token, size) and return its JSON fields."""
+        studio = self.server.studio
+        if not studio.composable:
+            raise ActError(HTTPStatus.FORBIDDEN, "not_live", "Studio can only post into a live run, not a saved one.")
+        if not self._origin_ok():
+            raise ActError(HTTPStatus.FORBIDDEN, "bad_origin", "Requests must come from the Studio page itself.")
+        ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if ctype != "application/json":
+            raise ActError(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "bad_content_type", "Send JSON with Content-Type: application/json.")
+        token = self.headers.get("X-Studio-Token") or ""
+        if not hmac.compare_digest(token.encode(), studio._token.encode()):
+            raise ActError(HTTPStatus.FORBIDDEN, "bad_token", "Missing or wrong X-Studio-Token. Reload the Studio page.")
+        length = self.headers.get("Content-Length")
+        if length is None or not (length.isascii() and length.isdigit()):
+            raise ActError(HTTPStatus.LENGTH_REQUIRED, "length_required", "Send a Content-Length header.")
+        if int(length) > MAX_BODY:
+            raise ActError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large", f"Requests can be at most {MAX_BODY} bytes.")
+        try:
+            data = json.loads(self.rfile.read(int(length)).decode("utf-8"))
+        except (ValueError, RecursionError):  # not UTF-8, not JSON, or nested too deeply
+            raise ActError(HTTPStatus.BAD_REQUEST, "bad_json", "The request body is not valid JSON.") from None
+        if not isinstance(data, dict):
+            raise ActError(HTTPStatus.BAD_REQUEST, "bad_json", "The request body must be a JSON object.")
+        unknown = sorted(set(data) - set(LIMITS))
+        if unknown:
+            raise ActError(HTTPStatus.BAD_REQUEST, "invalid_arguments", f"Unknown field(s): {', '.join(unknown)}.")
+        for key in ("person", "text"):
+            if key not in data:
+                raise ActError(HTTPStatus.BAD_REQUEST, "invalid_arguments", f"{key} is required.")
+        return data
 
     def _stream(self, after: int) -> None:
         studio = self.server.studio
@@ -170,6 +259,7 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = False  # so close() can wait for every handler to finish
     block_on_close = True
+    request_queue_size = 64  # several pages, their event streams and people posting at once
     studio: Studio
 
     def server_bind(self) -> None:
@@ -195,11 +285,16 @@ class Studio:
     Replay a saved run::
 
         studio = Studio.replay("run.jsonl")
+
+    While a live run is attached, you (in the page, or with ``studio.act()``) can post, send direct messages and
+    send email as any of the run's people. The agent sees it like any other inbound message.
     """
 
     def __init__(self, data: dict[str, Any], *, port: int = 0, host: str = "127.0.0.1"):
         self.feed = Feed(data)
         self.run: Run | None = None
+        self.on_act: list[Callable[[Action], None]] = []  # called after each successful act(), under the run's lock
+        self._token = secrets.token_urlsafe(32)  # embedded in the page; /api/act requires it
         self._clients = 0
         self._lock = threading.Lock()
         self._seen_client = threading.Event()
@@ -256,6 +351,129 @@ class Studio:
         report = self.run.report()
         self.feed.push("checks", [jsonable(vars(c)) for c in report.checks])
         self.feed.push("done", {"elapsed": self.run.clock.now})
+
+    # -- joining as a person ---------------------------------------------------------
+    @property
+    def composable(self) -> bool:
+        """Whether people can act from Studio: a live run is attached and the server is open."""
+        return self.run is not None and not self._closed.is_set()
+
+    def act(
+        self,
+        person: str,
+        text: str,
+        *,
+        component: str | None = None,
+        channel: str | None = None,
+        to: str | None = None,
+        subject: str | None = None,
+    ) -> Any:
+        """Act as one of the run's people, exactly as a simulated person would, and return the tool's result.
+
+        - ``studio.act("priya", "Approved", channel="Support/refunds")`` posts in a chat channel.
+        - ``studio.act("priya", "Can you check order 1042?", to="agent")`` sends a direct message.
+        - ``studio.act("dana", "Any news?", to="support@acme.test", subject="Order 1042")`` sends an email.
+
+        ``component`` names the chat or email component; by default the run's first one of the right kind (email
+        when ``subject`` is given). The call goes through the component's tools as ``human:<handle>`` under the run's
+        lock, so it lands in the action log as that person's action and other people's triggers fire on it.
+        Raises ``ActError`` for bad input and ``ToolError`` if the component refuses (that one is logged).
+        """
+        return self._act(person, text, component=component, channel=channel, to=to, subject=subject)[0]
+
+    def _act(self, person: Any, text: Any, component: Any = None, channel: Any = None, to: Any = None,
+             subject: Any = None) -> tuple[Any, int | None]:
+        from ..humans import Ctx
+
+        run = self.run
+        if run is None or not self.composable:
+            raise ActError(HTTPStatus.FORBIDDEN, "not_live", "Studio can only post into a live run, not a saved one.")
+        fields = {"person": person, "text": text, "component": component, "channel": channel, "to": to,
+                  "subject": subject}
+        for key, value in fields.items():
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise ActError(HTTPStatus.BAD_REQUEST, "invalid_arguments", f"{key} must be a string.")
+            if len(value) > LIMITS[key]:
+                raise ActError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large",
+                               f"{key} can be at most {LIMITS[key]} characters.")
+        if not isinstance(text, str) or not text.strip():
+            raise ActError(HTTPStatus.BAD_REQUEST, "empty_message", "Write something to send.")
+        handle = str(person or "").strip().lstrip("@").lower()
+        human = run.humans.get(handle)
+        if human is None:
+            known = ", ".join(sorted(run.humans)) or "nobody"
+            raise ActError(HTTPStatus.BAD_REQUEST, "unknown_person",
+                           f"{person!r} isn't one of this run's people ({known}). Studio can't act as the agent.")
+        if component is None:
+            wanted = "email" if subject is not None else "chat"
+            component = next((n for n, c in run.components.items() if getattr(c, "kind", "") == wanted), None)
+            if component is None:
+                raise ActError(HTTPStatus.BAD_REQUEST, "unknown_component", f"This run has no {wanted} component.")
+        comp = run.components.get(component)
+        kind = getattr(comp, "kind", "") if comp is not None else ""
+        if comp is None or kind not in COMPOSE_KINDS:
+            names = ", ".join(n for n, c in run.components.items() if getattr(c, "kind", "") in COMPOSE_KINDS)
+            raise ActError(HTTPStatus.BAD_REQUEST, "unknown_component",
+                           f"{component!r} isn't a chat or email component of this run ({names or 'there are none'}).")
+        if kind == "chat":
+            if subject is not None or (channel is None) == (to is None):
+                raise ActError(HTTPStatus.BAD_REQUEST, "invalid_arguments",
+                               "In chat, give either a channel or a person to message (to), and no subject.")
+            tool, args = (("post_message", {"channel": channel, "text": text}) if channel is not None
+                          else ("send_dm", {"to": to, "text": text}))
+        else:
+            if channel is not None or not (to or "").strip():
+                raise ActError(HTTPStatus.BAD_REQUEST, "invalid_arguments", "An email needs a to address, and no channel.")
+            tool, args = "send_email", {"to": to, "subject": subject or "", "body": text}
+        with run_lock(run):
+            if not getattr(run, "_started", False):
+                raise ActError(HTTPStatus.CONFLICT, "not_started", "The run hasn't started yet.")
+            before = len(run.log)
+            result = Ctx(human, run, None).call(component, tool, **args)  # the path ctx.post/send_dm/send_email use
+            mine = next((a for a in run.log[before:] if a.actor == human.actor and a.component == component), None)
+            if mine is not None:
+                for fn in list(self.on_act):
+                    try:
+                        fn(mine)
+                    except Exception:  # a broken hook must not fail the person's message
+                        pass
+        return result, mine.seq if mine is not None else None
+
+    def _page_data(self) -> dict[str, Any]:
+        """The run so far for the page, plus what the compose box needs on a live run."""
+        data = self.feed.snapshot()
+        if self.composable:
+            data["compose"] = self._compose_info()
+        return data
+
+    def _compose_info(self) -> dict[str, Any]:
+        from ..components.chat import Channel, Chat
+        from ..components.email import Email
+        from ..humans import Live
+        from ..sdk import State
+
+        run = self.run
+        assert run is not None
+        comps: dict[str, Any] = {}
+        with run_lock(run):
+            people = [{"handle": h, "name": x.name, "email": x.email, "live": isinstance(x.behaviour, Live)}
+                      for h, x in run.humans.items()]
+            for name, c in run.components.items():
+                kind = getattr(c, "kind", "")
+                if kind not in COMPOSE_KINDS:
+                    continue
+                eng = getattr(c, "engine", c)
+                info: dict[str, Any] = {"kind": kind}
+                if isinstance(eng, Chat) and eng._store is not None:
+                    info["channels"] = {ch.id: list(ch.members) for ch in State(eng, "system").all(Channel)}
+                if isinstance(eng, Email):
+                    info["address"] = eng.address
+                comps[name] = info
+        people.sort(key=lambda p: not p["live"])  # people only you play come first
+        return {"token": self._token, "people": people, "components": comps,
+                "limits": {"text": LIMITS["text"], "subject": LIMITS["subject"]}}
 
     # -- serving -----------------------------------------------------------------
     @property
