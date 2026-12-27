@@ -387,7 +387,11 @@ def test_constructor_validation_and_tool_filtering():
     only = GCP(services=["gcs"])
     assert {t.split("_")[0] for t in only.tool_names()} == {"gcs"} and only.examples == [("gcs_list_buckets", {})]
     assert GCP().environ() == {} and GCP.checks is checks and GCP().mode == "emulator"
-    assert GCP(images={"gcs": "x/y"}).images == {"emulators": gcpmod.EMULATORS_IMAGE, "gcs": "x/y"}
+    assert GCP(images={"gcs": "x/y"}).images == {"emulators": gcpmod.EMULATORS_IMAGE, "gcs": "x/y",
+                                                 "spanner": gcpmod.SPANNER_IMAGE}
+    assert {t.split("_")[0] for t in GCP().tool_names()} == {"pubsub", "firestore", "gcs"}  # the default services
+    with pytest.raises(ValueError, match="bigtable_instance"):
+        GCP(bigtable_instance="Bad Instance")
 
 
 @pytest.fixture

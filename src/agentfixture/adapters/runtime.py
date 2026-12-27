@@ -163,14 +163,17 @@ class Process(Service):
 class Container(Service):
     """A Docker container, removed when stopped. Ports are published on 127.0.0.1 only.
 
-    ``ports`` maps names to container ports: ``{"pg": 5432}``. Host ports are picked at start.
+    ``ports`` maps names to container ports: ``{"pg": 5432}``. Host ports are picked at start, except those
+    given in ``host_ports`` (for emulators that must be reached on the port they listen on).
     """
 
     def __init__(self, image: str, ports: Mapping[str, int], *, env: Mapping[str, str] | None = None,
                  command: Sequence[str] = (), wait: str | None = None, timeout: float = 60.0,
-                 ready: Callable[["Container"], bool] | None = None, docker: str = "docker"):
+                 ready: Callable[["Container"], bool] | None = None, docker: str = "docker",
+                 host_ports: Mapping[str, int] | None = None):
         self.image = image
         self.container_ports = dict(ports)
+        self.host_ports = dict(host_ports or {})
         self.env = dict(env or {})
         self.command = list(command)
         self.wait = wait if wait is not None else next(iter(self.container_ports), None)
@@ -192,7 +195,8 @@ class Container(Service):
     def start(self) -> "Container":
         if self._id is not None:
             return self
-        self.ports = dict(zip(self.container_ports, free_ports(len(self.container_ports)), strict=True))
+        picked = [n for n in self.container_ports if n not in self.host_ports]
+        self.ports = {**dict(zip(picked, free_ports(len(picked)), strict=True)), **self.host_ports}
         args = ["run", "-d", "--rm", "--name", self.name, "--label", "agentfixture=1"]
         for n, cp in self.container_ports.items():
             args += ["-p", f"127.0.0.1:{self.ports[n]}:{cp}"]

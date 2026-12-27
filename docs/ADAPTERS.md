@@ -30,8 +30,8 @@ imported from `agentfixture.adapters`.
 | `mailpit` | [Mailpit](https://mailpit.axllent.org) | `axllent/mailpit` container, or a local `mailpit` binary | Docker or the `mailpit` binary |
 | `backlot` | [Backlot](https://github.com/brekkylab/backlot) | local `backlot` CLI, or an image you build | `pip install backlot` (Python 3.11+), or Docker and an image |
 | `aws` | [Moto](https://github.com/getmoto/moto) | a local Moto server process per run | `pip install "agentfixture[aws]"` |
-| `gcp` | Google's Pub/Sub and Firestore emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | local `gcloud` emulators and `fake-gcs-server`, or containers | Docker, or `gcloud` with the emulator components |
-| `azure` | [Azurite](https://github.com/Azure/Azurite) (Blob, Queue, Table) | a local `azurite` process (or `npx azurite`), or a container | Node.js or Docker |
+| `gcp` | Google's Pub/Sub, Firestore, Datastore, Bigtable and Spanner emulators, [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) | local `gcloud` emulators and `fake-gcs-server`, or containers | Docker, or `gcloud` with the emulator components |
+| `azure` | [Azurite](https://github.com/Azure/Azurite) (Blob, Queue, Table), the [Cosmos DB emulator](https://learn.microsoft.com/azure/cosmos-db/emulator-linux) | a local `azurite` process (or `npx azurite`), or a container; Cosmos DB in a container | Node.js or Docker; Docker for Cosmos DB |
 
 Requests that agent code sends straight to an emulator (through the addresses in `run.environ()`) are logged
 too: each adapter puts a small recording proxy in front of its emulator and hands agent code the proxy's
@@ -379,8 +379,10 @@ Moto can't export or import its state. So `restore()` resets Moto (`POST /moto-a
 
 ## Google Cloud
 
-`GCP` runs Google's official Pub/Sub and Firestore emulators and the community
-[fake-gcs-server](https://github.com/fsouza/fake-gcs-server) for Cloud Storage, one emulator per service.
+`GCP` runs Google's official emulators for Pub/Sub, Firestore, Datastore (Firestore in Datastore mode), Bigtable
+and Spanner, and the community [fake-gcs-server](https://github.com/fsouza/fake-gcs-server) for Cloud Storage, one
+emulator per service. Without `services=` you get Pub/Sub, Firestore and Cloud Storage; ask for the others by name,
+e.g. `GCP(services=["datastore", "spanner"])`.
 
 ```python
 from agentfixture import Env
@@ -409,18 +411,31 @@ with env.run() as run:
 | `pubsub` | `gcloud beta emulators pubsub start --project=P --host-port=127.0.0.1:PORT` | `gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators`, same command on `0.0.0.0:8085` |
 | `firestore` | `gcloud emulators firestore start --project=P --host-port=127.0.0.1:PORT` | the same image, on `0.0.0.0:8080` |
 | `gcs` | a `fake-gcs-server` binary: `-scheme http -backend memory -public-host 127.0.0.1:PORT -external-url http://127.0.0.1:PORT` | `fsouza/fake-gcs-server`, same flags on port 4443 |
+| `datastore` | `gcloud emulators firestore start --database-mode=datastore-mode --project=P --host-port=127.0.0.1:PORT` | the `:emulators` image, same command on `0.0.0.0:8081` |
+| `bigtable` | `gcloud beta emulators bigtable start --host-port=127.0.0.1:PORT`, or a `cbtemulator` binary | the `:emulators` image, same command on `0.0.0.0:8086` |
+| `spanner` | the emulator's `gateway_main --hostname 127.0.0.1 --grpc_port G --http_port PORT`, or (Linux only) `gcloud emulators spanner start` | `gcr.io/cloud-spanner-emulator/emulator:1.5.63`: REST on 9020, gRPC on 9010 |
 
 The default, `backend="auto"`, uses the local tool when it is on your PATH and Docker otherwise. Ports are
 picked at random and published on 127.0.0.1 only. Data lives in memory and disappears when the run stops.
+
+Datastore runs on the Firestore emulator in Datastore mode, which Google recommends over the legacy Datastore
+emulator; Datastore client libraries can't tell the difference. The Spanner emulator ships only for Linux, so on
+macOS it runs in Docker. Its image is pinned to a release (`images={"spanner": ...}` to change it); when the run
+starts, the adapter creates the instance (`spanner_instance=`, default `sim-instance`) that agent code and the
+seed use. Bigtable accepts any instance id; the tools and the inventory use `bigtable_instance=` (default
+`sim-instance`).
 
 Two more ways to run them:
 
 - `commands={"pubsub": ["cloud-pubsub-emulator", "--host=127.0.0.1", "--port={port}"]}` runs any command you
   give it; `{port}` is filled with a free port. Useful when you installed the emulator jars without gcloud.
+  Spanner's command gets two: `{port}` for REST and `{grpc}` for gRPC.
 - `endpoints={"pubsub": "127.0.0.1:8085"}` uses an emulator someone else started (docker compose, a CI
-  service container). The adapter doesn't stop it.
+  service container). The adapter doesn't stop it. Spanner's endpoint is its REST port; its gRPC port is
+  `spanner_grpc_endpoint=` (by default the same host on 9010).
 
-`images={"emulators": "...", "gcs": "..."}` overrides the Docker images, for example to pin versions.
+`images={"emulators": "...", "gcs": "...", "spanner": "..."}` overrides the Docker images, for example to pin
+versions.
 
 ### Wiring agent code
 
@@ -431,14 +446,18 @@ Two more ways to run them:
 | `PUBSUB_EMULATOR_HOST` | `127.0.0.1:PORT` |
 | `FIRESTORE_EMULATOR_HOST` | `127.0.0.1:PORT` |
 | `STORAGE_EMULATOR_HOST` | `http://127.0.0.1:PORT` |
+| `DATASTORE_EMULATOR_HOST` (and `DATASTORE_HOST`, `DATASTORE_PROJECT_ID`, `DATASTORE_DATASET`) | `127.0.0.1:PORT` |
+| `BIGTABLE_EMULATOR_HOST` | `127.0.0.1:PORT` |
+| `SPANNER_EMULATOR_HOST` | `127.0.0.1:PORT`, the emulator's gRPC port, which the client libraries use |
+| `CLOUDSDK_API_ENDPOINT_OVERRIDES_SPANNER`, `CLOUDSDK_AUTH_DISABLE_CREDENTIALS` | the REST port and `true`, so `gcloud spanner ...` reaches the emulator |
 | `GOOGLE_CLOUD_PROJECT`, `GCLOUD_PROJECT`, `CLOUDSDK_CORE_PROJECT`, `PUBSUB_PROJECT_ID` | the project |
 | `CLOUDSDK_CONFIG` | an empty directory: gcloud and the auth libraries find no stored login |
 | `GOOGLE_APPLICATION_CREDENTIALS` | a file that doesn't exist |
 | `NO_GCE_CHECK` | `True`: don't look for a metadata server |
 
-The last three keep agent code away from any real Google login on your machine. The Pub/Sub, Firestore and
-Cloud Storage client libraries use anonymous credentials when their emulator variable is set, so they work as
-usual. Code that asks for real credentials anyway (`google.auth.default()`, or a library that doesn't know about
+Only the variables for the services you asked for are set. `CLOUDSDK_CONFIG`, `GOOGLE_APPLICATION_CREDENTIALS`
+and `NO_GCE_CHECK` keep agent code away from any real Google login on your machine. The client libraries use
+anonymous credentials when their emulator variable is set, so they work as usual. Code that asks for real credentials anyway (`google.auth.default()`, or a library that doesn't know about
 emulators) fails with "File ... was not found" instead of finding your keys. If your own code needs a credentials
 object, pass `google.auth.credentials.AnonymousCredentials()`.
 
@@ -457,6 +476,15 @@ object, pass `google.auth.credentials.AnonymousCredentials()`.
 | `gcs_list_buckets`, `gcs_list_objects`, `gcs_get` | read buckets and objects | no |
 | `gcs_create_bucket`, `gcs_set_bucket_public`, `gcs_delete_bucket` | manage buckets and their public access | yes |
 | `gcs_put`, `gcs_delete` | upload (optionally public) and delete objects | yes |
+| `datastore_list_kinds`, `datastore_get` | list kinds, read an entity by kind and key (optionally under a parent path like `Customer:c1`) | no |
+| `datastore_query` | entities of a kind, optionally where a property compares to a value (`==`, `<`, `in`, `not-in`...) | no |
+| `datastore_put`, `datastore_delete` | write (with a name, or an id the emulator picks) and delete entities | yes |
+| `bigtable_list_tables`, `bigtable_read_row`, `bigtable_read_rows` | tables and their column families; rows (latest cell per column) by key or key prefix | no |
+| `bigtable_create_table`, `bigtable_delete_table` | manage tables | yes |
+| `bigtable_write_row`, `bigtable_delete_row` | set cells (`{"family:column": "value"}`, adding missing families) and delete rows | yes |
+| `spanner_list_databases`, `spanner_list_tables`, `spanner_query` | databases, tables with columns and keys, read-only SQL with `@params` | no |
+| `spanner_create_database`, `spanner_drop_database`, `spanner_update_ddl` | manage databases and their schema | yes |
+| `spanner_execute` | DML (`INSERT`, `UPDATE`, `DELETE`) in a read-write transaction | yes |
 
 Only the tools for the services you asked for are exposed. They call the emulators' REST APIs with the
 standard library, so there is no extra dependency. Errors from the emulator come back to the agent as tool
@@ -473,6 +501,12 @@ errors (`not_found`, `already_exists`, `precondition_failed`...) with the emulat
 | `documents` | `collection` (a path, subcollections included), `id`, `data` |
 | `buckets` | `name`, `public` (the bucket ACL grants `allUsers` or `allAuthenticatedUsers`) |
 | `objects` | `bucket`, `name`, `size`, `content_type`, `public` |
+| `entities` | `namespace`, `kind`, `key` (name or id), `path` (`Customer:c1/Order:7`), `data` |
+| `bigtable_tables` | `name`, `column_families` |
+| `bigtable_rows` | `table`, `row_key`, `cells` (`{"family:column": latest value}`) |
+| `spanner_databases` | `database`, `tables` |
+| `spanner_tables` | `database`, `table`, `parent` (interleaving), `primary_key`, `columns` |
+| `spanner_rows` | `database`, `table`, `data` |
 
 Query it like any component state: `run["gcp"].objects.where(public=True).count() == 0`. When the run stops, the
 adapter keeps the last inventory, so checks that run at report time still work.
@@ -492,21 +526,33 @@ Emulators have no snapshots, so the adapter keeps its own copy and puts things b
   delivering them, so restore empties every subscription's backlog. The starting snapshot (the one
   `run.reset()` uses) publishes the seed's messages again.
 
-Snapshots copy object contents into memory, so keep seeded data small.
+- **Datastore**: every entity in every namespace is copied with its version. Restore deletes entities added
+  since and writes back the ones that changed or went away.
+- **Bigtable**: tables, column families and every cell version (with its timestamp) are copied. Restore
+  deletes added tables, recreates tables whose families changed, and rewrites the rows of tables whose rows
+  changed.
+- **Spanner**: each database's schema and rows are copied. Restore drops added databases, recreates databases
+  whose schema changed, and rewrites changed tables (with their interleaved child tables) in one commit.
+
+Snapshots copy object contents and rows into memory, so keep seeded data small.
 
 ### Limits
 
 - The emulators cover the data plane only. IAM policies, uniform bucket-level access, organisation policies,
   quotas and billing aren't emulated; fake-gcs-server keeps ACLs but doesn't enforce them.
 - The Pub/Sub emulator doesn't support the Google Cloud console or `gcloud pubsub` commands.
-- Datastore, Bigtable and Spanner emulators (also in the `:emulators` image) and BigQuery aren't wrapped yet.
+- BigQuery isn't wrapped: Google doesn't ship an emulator for it.
+- The Spanner emulator allows one read-write transaction (or schema change) at a time and aborts the others;
+  the tools retry, and client libraries retry aborted transactions themselves. The tools speak GoogleSQL.
+- Datastore transactions and GQL, and Bigtable's conditional and read-modify-write mutations, are only for
+  agent code (client libraries); the tools don't offer them.
 - Google's hosted MCP servers can't be pointed at an emulator; use these tools, or a flavour with the same
   tool names.
 
 ## Azure
 
 `Azure` runs [Azurite](https://github.com/Azure/Azurite), Microsoft's official emulator for Blob, Queue and
-Table storage.
+Table storage, and, when you ask for it, Microsoft's Cosmos DB emulator (see [Cosmos DB](#cosmos-db) below).
 
 ```python
 from agentfixture import Env
@@ -598,16 +644,77 @@ snapshot isn't rewritten. Snapshots copy blob contents into memory, so keep seed
 
 - Azurite covers Blob, Queue and Table storage only. Azure Resource Manager, Entra ID, networking, storage
   account settings (firewalls, "allow public access" at account level) and Azure Policy aren't emulated.
+- The [Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator) isn't
+  wrapped yet. Sending and receiving messages only works over AMQP (it has no HTTP API for them), so the tools
+  and the recording proxy would need an AMQP client, and it needs a SQL Server container next to it.
 - Queue messages are sent as plain text. Code that expects Base64-encoded messages (some Azure Functions
   bindings) must encode them itself.
 - Table values keep their JSON types; `Edm.Int64`, `Edm.DateTime` and other typed properties come back as plain
   values.
 
-Next steps: the [Cosmos DB emulator](https://learn.microsoft.com/azure/cosmos-db/emulator) and the
-[Service Bus emulator](https://learn.microsoft.com/azure/service-bus-messaging/overview-emulator) both run in
-Docker. The Service Bus emulator needs a SQL Edge container next to it and the Cosmos DB Linux emulator is
-heavy (several GB of memory, HTTPS with its own certificate), so they are planned as separate components rather
-than services of `Azure`.
+### Cosmos DB
+
+`services=["cosmos"]` (alone or with the storage services) adds Cosmos DB for NoSQL:
+
+```python
+env = Env.builder("shop").with_(Azure(services=["cosmos"], seed={"cosmos": {
+    "shop": {"orders": {"partition_key": "/customer", "items": [{"id": "o1", "customer": "c1", "total": 5}]},
+             "customers": [{"id": "c1", "name": "Ada"}]},  # a list of items: partitioned on /id
+}})).build()
+
+with env.run() as run:
+    agent.invoke("Refund order o1", environ=run.environ())
+    run.check(run["azure"].cosmos_items.where(id="o1").first()["data"]["total"] == 0, "order refunded")
+```
+
+**How it starts.** Cosmos DB always runs in Docker, from Microsoft's Linux-based emulator (vNext), pinned to
+`mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-EN20261123` (`cosmos_image=` to change it). The
+vNext emulator is used rather than the older Linux emulator because it starts in seconds, needs far less memory
+and can speak plain HTTP, which the recording proxy needs. It runs with `PROTOCOL=http`, the Data Explorer and
+telemetry off, and the run waits (at least 180 seconds) for its health probe to report ready. `backend="local"`
+fails for Cosmos DB, since there is no local install for Linux or macOS;
+`endpoints={"cosmos": "http://127.0.0.1:8081"}` uses an emulator you started yourself.
+
+**Wiring.** `run.environ()` adds `COSMOS_ENDPOINT`, `COSMOS_KEY` (the emulator's well-known key, published by
+Microsoft) and `AZURE_COSMOS_CONNECTION_STRING`:
+
+```python
+from azure.cosmos import CosmosClient
+client = CosmosClient(os.environ["COSMOS_ENDPOINT"], os.environ["COSMOS_KEY"])
+```
+
+The SDKs ask the account for its endpoint and then send everything there, so the emulator is told to advertise
+the recording proxy's address: SDK calls are logged as `cosmos.CreateItem`, `cosmos.QueryItems` and so on. An
+emulator you started yourself advertises its own address, so after the first request SDK calls skip the proxy
+(use `record=False`, or start it with `PORT` set to the proxy's port).
+
+**Tools.**
+
+| Tool | What it does | Changes state |
+|---|---|---|
+| `cosmos_list_databases`, `cosmos_list_containers` | databases; a database's containers and partition key paths | no |
+| `cosmos_get_item`, `cosmos_query` | read an item by id (and partition key value); run a SQL query with `@parameters` | no |
+| `cosmos_create_database`, `cosmos_delete_database` | manage databases | yes |
+| `cosmos_create_container`, `cosmos_delete_container` | manage containers (`partition_key="/customer"`, or several paths separated by commas) | yes |
+| `cosmos_upsert_item`, `cosmos_delete_item` | write and delete items | yes |
+
+The tools sign each request with the master key (Microsoft's
+[access control](https://learn.microsoft.com/rest/api/cosmos-db/access-control-on-cosmosdb-resources) scheme,
+tested against its example), using the standard library only.
+
+**State for checks.** `run["azure"]` gains `cosmos_databases` (`name`, `containers`), `cosmos_containers`
+(`database`, `name`, `partition_key`, `items`) and `cosmos_items` (`database`, `container`, `id`, `data` without
+the system properties such as `_etag` and `_ts`).
+
+**Snapshots.** Every item is copied. Restore deletes added databases, containers and items, recreates containers
+whose partition key changed, and writes back items whose `_etag` changed. System properties (`_etag`, `_ts`,
+`_rid`) are new after a restore.
+
+**Limits.** The vNext emulator covers the API for NoSQL only, in gateway mode, and doesn't check keys. Microsoft
+lists [features it doesn't support](https://learn.microsoft.com/azure/cosmos-db/emulator-linux): stored
+procedures, triggers and UDFs aren't planned, and reading the database and container feeds isn't implemented
+yet (the adapter then falls back to a query, and then to the ones this run created). The .NET and Java SDKs
+refuse the emulator's plain HTTP mode; the Python, JavaScript and Go SDKs work with it.
 
 ## Recording direct calls
 
@@ -652,9 +759,9 @@ checks:
 | Adapter | Protocol | Operation names |
 |---|---|---|
 | `aws` | HTTP | `<service>.<Operation>` from botocore's models: `s3.PutObject`, `sqs.SendMessage`, `dynamodb.Query` |
-| `gcp` | gRPC (Pub/Sub, Firestore) | the RPC method: `pubsub.Publish`, `firestore.Commit`, `firestore.RunQuery` |
-| `gcp` | HTTP (Cloud Storage; Pub/Sub and Firestore REST) | the API method: `gcs.objects.insert`, `pubsub.topics.publish`, `firestore.documents.patch` |
-| `azure` | HTTP | the REST operation: `blob.PutBlob`, `queue.PutMessage`, `table.QueryEntities` |
+| `gcp` | gRPC (Pub/Sub, Firestore, Datastore, Bigtable, Spanner) | the RPC method: `pubsub.Publish`, `firestore.Commit`, `datastore.RunQuery`, `bigtable.MutateRow`, `spanner.ExecuteSql` |
+| `gcp` | HTTP (Cloud Storage; Pub/Sub, Firestore, Datastore and Spanner REST) | the API method: `gcs.objects.insert`, `pubsub.topics.publish`, `firestore.documents.patch`, `spanner.sessions.executeSql` (with its SQL) |
+| `azure` | HTTP | the REST operation: `blob.PutBlob`, `queue.PutMessage`, `table.QueryEntities`, `cosmos.UpsertItem`, `cosmos.QueryItems` (with its query) |
 | `postgres` | the Postgres protocol | the command: `postgres.SELECT`, `postgres.INSERT`; simple and extended (prepared, pipelined) queries |
 | `mailpit` | SMTP | `smtp.send`, with the envelope and the subject |
 | `mailpit` | HTTP (its API and web UI) | `mailpit.GET /api/v1/messages` |
@@ -673,6 +780,8 @@ The `Host` header is forwarded as sent, so AWS signatures stay valid.
   carry on in plain text (libpq's default `sslmode=prefer`); `sslmode=require` fails, as it would against the
   emulator itself. SMTP after `STARTTLS` is relayed but not read.
 - gRPC message contents, and HTTP/2 that starts with an `Upgrade: h2c` request (relayed, logged as one request).
+  So a gRPC call is marked mutating from its method alone: Spanner's `ExecuteSql` counts as a read even when it
+  runs DML (its `Commit` counts as a write). Over REST the SQL is read, and DML is marked mutating.
 - Code that ignores `run.environ()` and connects to an emulator's own port (the adapter's `url()` or
   `endpoint`) bypasses the proxy.
 
@@ -703,6 +812,10 @@ The unit tests start each emulator without Docker:
   answers.
 - **The real `mailpit` and `backlot` programs**, when they are installed
   (`AGENTFIXTURE_TEST_MAILPIT=/path/to/mailpit`, `AGENTFIXTURE_TEST_BACKLOT=/path/to/backlot`).
+- **Stand-ins for the cloud emulators' APIs**: Datastore and Spanner REST, a small HTTP/2 gRPC server for
+  Bigtable (`tests/unit/test_gcp_more.py`) and the Cosmos DB gateway, which checks every request's signature
+  (`tests/unit/test_azure_cosmos.py`).
 
 The Docker tests are in `tests/integration/test_adapters_containers.py` and run when a Docker daemon
-is available.
+is available. The cloud emulators' are in `tests/integration/test_gcp_*.py` and `test_azure_*.py`;
+`AGENTFIXTURE_TEST_GCP_LOCAL=datastore,bigtable` runs those GCP services from a local `gcloud` instead.

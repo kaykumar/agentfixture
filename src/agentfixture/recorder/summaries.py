@@ -6,9 +6,11 @@ which operation, whether it changed anything, and a few parameters. Built in:
 * ``aws``: ``X-Amz-Target`` (JSON protocols), ``Action=`` (query protocols) or, for S3, the method, bucket, key
   and sub-resource (``?acl``, ``?uploads``...). The service comes from the SigV4 credential scope.
 * ``gcs``: the Cloud Storage JSON API (``/storage/v1``, ``/upload``, ``/download``) and path-style XML requests.
-* ``google_rest``: Pub/Sub and Firestore REST (``/v1/projects/...``), including custom verbs (``:publish``).
+* ``google_rest``: Pub/Sub, Firestore and Datastore REST (``/v1/projects/...``), including custom verbs (``:publish``).
+* ``spanner``: Spanner REST, with the SQL of ``executeSql`` (DML counts as a change).
 * ``grpc``: a gRPC method path (``/google.pubsub.v1.Publisher/Publish``), for HTTP/2 connections.
 * ``azure``: Blob, Queue and Table storage operations from the method, path, ``comp=`` and ``restype=``.
+* ``cosmos``: Cosmos DB's REST API (``CreateItem``, ``QueryItems``...).
 * ``backlot``: the SaaS APIs Backlot serves (Slack methods, GraphQL operations, REST paths, S3).
 * ``generic``: ``METHOD /path``.
 
@@ -300,13 +302,18 @@ def _small(params: dict[str, Any], limit: int = 200) -> dict[str, Any]:
 # -- Google Cloud ----------------------------------------------------------------------------------------------------
 
 # Google API verbs that only read (custom verbs like ``:runQuery`` and gRPC methods like ``GetDocument``).
+# Spanner's session housekeeping changes no data, and neither does ``ExecuteSql`` on its own: a DML statement
+# runs in a read-write transaction that only takes effect with ``Commit``, which is mutating.
 GOOGLE_READ = ("get", "list", "batchGet", "run", "listen", "pull", "streamingPull", "partition", "test", "begin",
-               "rollback", "search", "lookup", "query", "aggregate", "download")
+               "rollback", "search", "lookup", "query", "aggregate", "download", "read", "streamingRead",
+               "sampleRowKeys", "pingAndWarm", "executeSql", "executeStreamingSql", "createSession",
+               "batchCreateSessions", "deleteSession")
+GOOGLE_WRITE = ("readModifyWriteRow",)  # starts with "read" but changes the row
 
 
 def google_mutating(verb: str) -> bool:
     v = verb[:1].lower() + verb[1:]
-    return not v.startswith(GOOGLE_READ)
+    return v.startswith(GOOGLE_WRITE) or not v.startswith(GOOGLE_READ)
 
 
 def _singular(word: str) -> str:
@@ -352,6 +359,22 @@ def google_rest(service: str) -> Summarizer:
         return Summary(service, f"{collection}.{verb}", google_mutating(verb) and req.method != "GET", params)
 
     return summarize
+
+
+_DML = re.compile(r"^\s*(?:@\{[^}]*\}\s*)?(INSERT|UPDATE|DELETE)\b", re.I)
+
+
+def spanner(req: Request, resp: Response | None) -> Summary:
+    """Spanner REST: ``sessions.executeSql``, ``sessions.commit``, ``databases.create``... A SQL statement is
+    kept in ``params``; ``executeSql`` counts as a change when the statement is DML."""
+    s = google_rest("spanner")(req, resp)
+    s.params.pop("session", None)  # session ids are noise
+    if s.operation in ("sessions.executeSql", "sessions.executeStreamingSql"):
+        sql = _json_field(req, "sql")
+        if isinstance(sql, str):
+            s.params["sql"] = sql if len(sql) <= 200 else sql[:199] + "…"
+            s.mutating = bool(_DML.match(sql))
+    return s
 
 
 def gcs(req: Request, resp: Response | None) -> Summary:
@@ -520,6 +543,40 @@ def _json_field(req: Request, name: str) -> Any:
     return data.get(name) if isinstance(data, dict) else None
 
 
+# -- Azure Cosmos DB --------------------------------------------------------------------------------------------------
+
+_COSMOS_TYPES = {"dbs": "Database", "colls": "Container", "docs": "Item", "pkranges": "PartitionKeyRange",
+                 "sprocs": "StoredProcedure", "udfs": "UserDefinedFunction", "triggers": "Trigger", "users": "User",
+                 "permissions": "Permission", "offers": "Offer", "attachments": "Attachment",
+                 "clientencryptionkeys": "ClientEncryptionKey"}
+
+
+def cosmos(req: Request, resp: Response | None) -> Summary:
+    """Cosmos DB's REST API (NoSQL): ``CreateItem``, ``QueryItems``, ``ReadContainer``, ``CreateDatabase``..."""
+    segs = [unquote(s) for s in req.path.strip("/").split("/") if s]
+    m = req.method
+    if not segs:
+        return Summary("cosmos", "GetDatabaseAccount" if m in READ_METHODS else f"{m} /", m not in READ_METHODS)
+    params: dict[str, Any] = {k: v for k, v in zip(("database", "container", "id"), segs[1::2], strict=False)}
+    noun = _COSMOS_TYPES.get(segs[-1] if len(segs) % 2 else segs[-2], "Resource")
+    pk = req.header("x-ms-documentdb-partitionkey")
+    if pk:
+        params["partition_key"] = pk
+    if len(segs) % 2:  # a feed: list, query or create
+        if m == "GET":
+            return Summary("cosmos", f"List{noun}s", False, params)
+        if req.header("x-ms-documentdb-isquery").lower() == "true" or "query+json" in req.header("content-type"):
+            q = _json_field(req, "query")
+            if isinstance(q, str):
+                params["query"] = q if len(q) <= 200 else q[:199] + "…"
+            return Summary("cosmos", f"Query{noun}s", False, params)
+        upsert = req.header("x-ms-documentdb-is-upsert").lower() == "true"
+        return Summary("cosmos", ("Upsert" if upsert else "Create") + noun, True, params)
+    verb = {"GET": "Read", "HEAD": "Read", "PUT": "Replace", "PATCH": "Patch", "DELETE": "Delete",
+            "POST": "Execute"}.get(m, m)
+    return Summary("cosmos", verb + noun, m not in READ_METHODS, params)
+
+
 # -- Backlot ---------------------------------------------------------------------------------------------------------
 
 _SLACK_READ = re.compile(r"\.(list|history|info|replies|get\w*|members|search\w*|lookup\w*|test|identity|conversations)$")
@@ -562,5 +619,5 @@ def _graphql(req: Request) -> tuple[str, str]:
     return str(name), kind
 
 
-__all__ = ["Request", "Response", "Summary", "Summarizer", "aws", "azure", "backlot", "gcs", "generic",
-           "google_rest", "grpc", "preview", "redact", "redact_query", "redact_text", "s3_operation"]
+__all__ = ["Request", "Response", "Summary", "Summarizer", "aws", "azure", "backlot", "cosmos", "gcs", "generic",
+           "google_rest", "grpc", "preview", "redact", "redact_query", "redact_text", "s3_operation", "spanner"]
