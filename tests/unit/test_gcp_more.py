@@ -14,6 +14,7 @@ import json
 import os
 import re
 import socket
+import socketserver
 import stat
 import struct
 import sys
@@ -381,10 +382,18 @@ def new_state():
             "rollbacks": 0}
 
 
+class _LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind does a reverse DNS lookup (socket.getfqdn) that can stall for longer than the
+        # startup timeouts on GitHub's macOS runners. These stand-ins only serve 127.0.0.1, so skip it.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
 def serve(service, port=0, state=None):
     state = state if state is not None else new_state()
     h = type(f"{service}Handler", (HANDLERS[service],), {"state": state})
-    srv = ThreadingHTTPServer(("127.0.0.1", port), h)
+    srv = _LocalServer(("127.0.0.1", port), h)
     threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
     return state, srv
 
