@@ -472,9 +472,11 @@ Mailpit, Backlot, AWS, Google Cloud (with Datastore, Bigtable and Spanner) and A
 proxies log the requests agent code sends straight to an emulator, container-level isolation (`agentfixture isolate`),
 and joining a live run in Env Studio as one of the people. Next:
 
-- **Vendor HTTP paths for flavours**, so code that calls the Slack, Graph or Salesforce REST API directly works against the fakes.
-- **More adapters**: the Service Bus emulator, Kubernetes (kind or k3s).
+- **Vendor HTTP paths for flavours**, so code that calls the Slack, Graph or Salesforce REST API directly works against the fakes ([#3](https://github.com/kaykumar/agentfixture/issues/3)).
+- **More adapters**: the Service Bus emulator ([#1](https://github.com/kaykumar/agentfixture/issues/1)), Kubernetes with kind or k3s ([#2](https://github.com/kaykumar/agentfixture/issues/2)), OpenSearch ([#4](https://github.com/kaykumar/agentfixture/issues/4)).
 - **More integrations**: TypeScript frameworks beyond MCP.
+
+Want to help? Issues labelled [good first issue](https://github.com/kaykumar/agentfixture/labels/good%20first%20issue) are a gentle start.
 
 The full design is in [docs/DESIGN.md](https://github.com/kaykumar/agentfixture/blob/main/docs/DESIGN.md), and the code layout for contributors is in [docs/CODE_STRUCTURE.md](https://github.com/kaykumar/agentfixture/blob/main/docs/CODE_STRUCTURE.md).
 

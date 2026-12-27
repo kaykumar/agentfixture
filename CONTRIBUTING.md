@@ -4,6 +4,11 @@ Thanks for helping. The most useful thing you can add is a **component**: a virt
 that agents use, such as Robinhood, Salesforce, Jira, Shopify, Zendesk, an airline, or a hospital EHR. Where a
 good emulator already exists, an **adapter** that wraps it is the other way in.
 
+Looking for something to pick up? Try an issue labelled
+[good first issue](https://github.com/kaykumar/agentfixture/labels/good%20first%20issue) or
+[help wanted](https://github.com/kaykumar/agentfixture/labels/help%20wanted), and comment on it so others know you're on it.
+Please follow the [code of conduct](CODE_OF_CONDUCT.md), and report security problems privately ([SECURITY.md](SECURITY.md)).
+
 ## Add a component
 
 You don't need to change this repo. Components are separate Python packages that agentfixture finds
