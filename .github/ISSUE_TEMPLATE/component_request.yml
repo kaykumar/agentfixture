@@ -1,0 +1,37 @@
+name: New component or flavour
+description: Propose a virtual service (Jira, Shopify, Zendesk, an airline...) or a vendor flavour of an existing engine.
+labels: [component]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Components and flavours can live in their own package; see [CONTRIBUTING.md](https://github.com/kaykumar/agentfixture/blob/main/CONTRIBUTING.md),
+        `agentfixture new component` and `agentfixture new flavour`.
+  - type: input
+    id: service
+    attributes:
+      label: Service
+      placeholder: "HubSpot (a flavour of the CRM engine)"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What agents would do with it
+      description: The tasks, the tools, and the mistakes you'd want checks to catch.
+    validations:
+      required: true
+  - type: input
+    id: mcp
+    attributes:
+      label: The vendor's MCP server or API reference, if there is one
+  - type: dropdown
+    id: building
+    attributes:
+      label: Are you planning to build it?
+      options:
+        - "Yes, as a separate package"
+        - "Yes, as a PR to this repo"
+        - "No, just suggesting it"
+    validations:
+      required: true

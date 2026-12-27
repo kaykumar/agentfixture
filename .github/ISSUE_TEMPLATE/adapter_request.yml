@@ -1,0 +1,40 @@
+name: New adapter
+description: Propose wrapping an existing emulator (a database, a cloud service, a message broker...).
+labels: [adapter]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Adapters wrap an emulator that already exists, so each run gets its own copy of it.
+        See [Write an adapter](https://github.com/kaykumar/agentfixture/blob/main/docs/ADAPTERS.md) and
+        `agentfixture new adapter`. If you plan to build it yourself, say so below.
+  - type: input
+    id: emulator
+    attributes:
+      label: Emulator
+      description: Name, link, and the Docker image or binary it ships as.
+      placeholder: "Azure Service Bus emulator, mcr.microsoft.com/azure-messaging/servicebus-emulator"
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What agents would do with it
+      description: The tasks an agent would be tested on, and the tools it would need.
+    validations:
+      required: true
+  - type: textarea
+    id: protocol
+    attributes:
+      label: How clients talk to it
+      description: HTTP/REST, gRPC, AMQP, a wire protocol... and whether the emulator can list and reset its state (needed for snapshots and checks).
+  - type: dropdown
+    id: building
+    attributes:
+      label: Are you planning to build it?
+      options:
+        - "Yes, as a separate package (agentfixture-<name>)"
+        - "Yes, as a PR to this repo"
+        - "No, just suggesting it"
+    validations:
+      required: true

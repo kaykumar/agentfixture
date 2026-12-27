@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in agentfixture doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, don't open an issue: see [SECURITY.md](https://github.com/kaykumar/agentfixture/blob/main/SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: How to reproduce
+      description: The smallest code, scenario file or command that shows it. Remove any real credentials or customer data.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output or traceback
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: agentfixture version
+      description: "`python -c 'import agentfixture; print(agentfixture.__version__)'`"
+    validations:
+      required: true
+  - type: input
+    id: python
+    attributes:
+      label: Python version and OS
+      placeholder: Python 3.12, Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: extras
+    attributes:
+      label: Framework, adapter or extra involved (if any)
+      placeholder: "langchain 1.2, agentfixture[aws], Docker 27"
