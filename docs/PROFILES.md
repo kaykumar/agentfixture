@@ -298,7 +298,11 @@ options = ClaudeAgentOptions(mcp_servers=mcp_config(servers))   # {"payments": {
 agentfixture profiles agentfixture.yaml                 # each profile's modes, egress, credentials, policy
 agentfixture mcp --config agentfixture.yaml --profile test             # serve the env over MCP (stdio)
 agentfixture mcp --config agentfixture.yaml --only teams,email --report run.jsonl
+agentfixture isolate --config agentfixture.yaml --image python:3.12-slim -v .:/app:ro -w /app -- python agent.py
 ```
+
+`agentfixture isolate` runs your agent's own process in a Docker container whose only way out is the run
+(see [ISOLATION.md](ISOLATION.md)).
 
 `agentfixture profiles` doesn't start or contact anything, and doesn't need any keys.
 
@@ -307,7 +311,8 @@ agentfixture mcp --config agentfixture.yaml --only teams,email --report run.json
 - No snapshot or restore for sandbox and real components; use a sandbox `reset` hook (see above).
 - The egress guard covers the Python process only. A stdio MCP server runs in its own process and can
   reach any host, so the run warns when the guard is on and such a server is configured. Use a `url:`
-  server, or run the server in a container with its own network rules.
+  server, or run the server in a container with its own network rules. For the agent's own process,
+  `run.isolated()` / `agentfixture isolate` does that (see [ISOLATION.md](ISOLATION.md)).
 - agentfixture in front of production is a guarded pass-through: it adds a hop and has no high
   availability of its own. Use real mode for supervised runs and canaries, with a strict policy.
 - `run["component"]` state queries only work for virtual components.

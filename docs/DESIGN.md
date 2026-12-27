@@ -418,7 +418,7 @@ This is a headline feature, not an afterthought:
 - **Deny-by-default egress.** Only hosts claimed by components, plus explicit `allow_egress("api.anthropic.com")` for the model API itself, are reachable. Blocked attempts appear in the report as findings.
 - **Credential tripwires.** Refuse to start if the agent's environment contains real-looking secrets: `sk_live_`, `xoxb-` tokens that don't belong to us, `postgres://` URLs pointing at non-local hosts, and cloud keys. Fake tokens carry a recognizable prefix (`ae_fake_`) so the check is unambiguous.
 - **Canary data.** Seeded records include canary values. If one ever appears in outbound traffic that the guard didn't route, it gets flagged.
-- **Container isolation.** The agent process can optionally run inside the env's network namespace (via Docker or the Inspect sandbox), so the guard can't be bypassed.
+- **Container isolation.** The agent process can optionally run inside the env's network namespace (via Docker or the Inspect sandbox), so the guard can't be bypassed. Shipped as `run.isolated()` / `agentfixture isolate`: an `--internal` Docker network, sidecars that expose only the run's services and an allow-listed egress proxy, and DNS lookups reported as findings. See [ISOLATION.md](ISOLATION.md).
 
 ## 8. Scenarios (optional layer)
 

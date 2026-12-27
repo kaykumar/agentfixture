@@ -410,7 +410,7 @@ Reports show these components as `emulator`. See [docs/ADAPTERS.md](https://gith
 - `deny_egress(allow=[...])` patches the socket layer in your process, so `requests`, `httpx`, `urllib` and vendor SDKs can only reach localhost and the hosts you allow. A blocked attempt doesn't send anything, fails fast, and is recorded as a finding that fails the report.
 - `credentials("error" | "warn" | "off")` looks for environment variables that look like Stripe live keys, AWS access keys, Slack or GitHub tokens, private keys or remote database URLs. It reports variable names, never values.
 - `policy(Policy()...)` blocks or gates tool calls before they run: `read_only("crm")`, `deny("bank_*")`, `require_approval(risk="money", over=100, approver=...)`, `rate_limit("teams_post_message", per_minute=5)`. Blocked calls are logged and fail the report. It matters most in [guarded real mode](#profiles-virtual-sandbox-or-real).
-- The guard works inside the Python process that runs the world. If your agent runs in a separate process or container, isolate its network too. Container-level isolation is on the roadmap.
+- The guard works inside the Python process that runs the world. For an agent in a separate process, `run.isolated(cmd, image=...)` (or `agentfixture isolate ... -- cmd`) runs it in a Docker container whose only way out is the run: its MCP endpoint and emulators, plus an egress proxy for the hosts you allow. Blocked attempts are findings too. See [docs/ISOLATION.md](https://github.com/kaykumar/agentfixture/blob/main/docs/ISOLATION.md).
 
 ## Write a component
 
@@ -464,9 +464,9 @@ Shipped so far: the core (builder, runs, components SDK, humans, checks, the gua
 components (including a CRM), Env Studio, scenario files, profiles with guarded real mode, flavours for Slack,
 Teams and Salesforce with tool parity, one-line adapters for 18 agent frameworks, OpenEnv export, `agentfixture connect`, a
 pytest plugin, and adapters for Postgres, Mailpit, Backlot, AWS, Google Cloud and Azure, whose recording proxies log
-the requests agent code sends straight to an emulator, and joining a live run in Env Studio as one of the people. Next:
+the requests agent code sends straight to an emulator, container-level isolation (`agentfixture isolate`), and joining a
+live run in Env Studio as one of the people. Next:
 
-- **Container-level isolation**, so an agent running in another process or container can't get around the guard.
 - **Vendor-shaped results for flavours** (ids, error codes, HTTP paths) and `agentfixture new flavour`.
 - **More adapters**: the Cosmos DB and Service Bus emulators, Datastore, Bigtable and Spanner, Kubernetes (kind or k3s).
 - **More integrations**: TypeScript frameworks beyond MCP.

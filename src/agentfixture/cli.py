@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,72 @@ def cmd_mcp(args: argparse.Namespace) -> int:
         env = only(env, [n.strip() for n in args.only.split(",") if n.strip()])
     seed = args.seed if args.seed is not None else getattr(env, "default_seed", 0)
     serve(env, seed=seed, report_path=args.report)
+    return 0
+
+
+def _env_option(item: str) -> tuple[str, str]:
+    """``KEY=VALUE``, or ``KEY`` to pass this shell's value (like ``docker run -e``)."""
+    key, sep, value = item.partition("=")
+    if not key:
+        raise SystemExit(f"-e takes KEY=VALUE or KEY, got {item!r}")
+    if not sep:
+        if key not in os.environ:
+            raise SystemExit(f"-e {key}: no such variable in this shell")
+        value = os.environ[key]
+    return key, value
+
+
+def cmd_isolate(args: argparse.Namespace) -> int:
+    from .guard import ProductionCredentialsError
+    from .isolation import IsolationError
+
+    cmd = list(args.cmd)
+    if not cmd:
+        raise SystemExit("Give the agent's command after --, e.g. agentfixture isolate --config agentfixture.yaml "
+                         "--image python:3.12-slim -- python agent.py")
+    if args.config and args.target:
+        raise SystemExit("Give either TARGET or --config, not both")
+    if args.config:
+        from .env import Env
+
+        env = Env.from_config(args.config, profile=args.profile)
+    elif args.target:
+        env = _load_env(args.target)
+    else:
+        raise SystemExit("Give a TARGET ('demo', a scenario file or module:attribute) or --config agentfixture.yaml")
+    if args.only:
+        from .profiles import only
+
+        env = only(env, [n.strip() for n in args.only.split(",") if n.strip()])
+    seed = args.seed if args.seed is not None else getattr(env, "default_seed", 0)
+    options: dict[str, Any] = {"env": dict(_env_option(e) for e in args.env), "volumes": args.volume,
+                               "workdir": args.workdir, "docker_args": args.docker_arg,
+                               "mcp": False if args.no_mcp else None}
+    if args.allow is not None:
+        options["allow"] = args.allow
+    if args.sidecar_image:
+        options["sidecar_image"] = args.sidecar_image
+    try:
+        with env.run(seed=seed) as run:
+            result = run.isolated(cmd, image=args.image, timeout=args.timeout, **options)
+            run.run_until_idle(max_minutes=args.max_minutes)
+    except (IsolationError, ProductionCredentialsError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    report = run.report()
+    print()
+    text = str(report)
+    print(text.split("\nTimeline")[0].rstrip() if args.quiet else text)
+    if args.report:
+        print(f"\nSaved the run to {run.save(args.report)}")
+    if result.timed_out:
+        print(f"\nThe agent timed out after {args.timeout:g}s", file=sys.stderr)
+    if result.returncode != 0:
+        return result.returncode
+    if report.blocked:
+        print(f"\nThe agent tried to reach {len(report.blocked)} blocked host"
+              f"{'s' if len(report.blocked) != 1 else ''}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -497,6 +564,38 @@ def main(argv: list[str] | None = None) -> int:
     con.add_argument("--remove", action="store_true", help="remove the entry")
     con.set_defaults(fn=cmd_connect)
 
+    iso = sub.add_parser("isolate", help="run your agent's command in a Docker container whose only way out is the run",
+                         usage="agentfixture isolate [TARGET | --config PATH] --image IMAGE [options] -- COMMAND...",
+                         description="Start a run, serve its tools over MCP, and run COMMAND in a container on an "
+                                     "internal Docker network: the run's services and the allowed hosts are its only "
+                                     "way out. Blocked attempts are findings in the report. Exit code: the agent's, "
+                                     "or 1 if it exited 0 but something was blocked. See docs/ISOLATION.md.")
+    iso.add_argument("target", nargs="?", help="'demo', a scenario file (.yaml, .yml, .json), or module:attribute")
+    iso.add_argument("--config", metavar="PATH", help="build the environment from agentfixture.yaml (or .json)")
+    iso.add_argument("--profile", help="profile in the config (default: $AGENTFIXTURE_PROFILE, else 'test')")
+    iso.add_argument("--only", metavar="NAMES", help="only these components (comma-separated)")
+    iso.add_argument("--seed", type=int, default=None, help="default: the scenario's seed, otherwise 0")
+    iso.add_argument("--image", required=True, help="the agent's Docker image, e.g. python:3.12-slim")
+    iso.add_argument("--allow", action="append", metavar="HOST",
+                     help="a host the agent may reach through the egress proxy, e.g. api.anthropic.com (repeatable; "
+                          "default: the environment's deny_egress allow-list)")
+    iso.add_argument("-e", "--env", action="append", default=[], metavar="KEY[=VALUE]",
+                     help="an environment variable for the agent; KEY alone passes this shell's value (repeatable)")
+    iso.add_argument("-v", "--volume", action="append", default=[], metavar="SRC:DST[:ro]",
+                     help="mount into the agent's container, e.g. .:/app:ro (repeatable)")
+    iso.add_argument("-w", "--workdir", help="working directory inside the container")
+    iso.add_argument("--docker-arg", action="append", default=[], metavar="ARG",
+                     help="another docker run option for the agent's container, e.g. --docker-arg=--user=1000")
+    iso.add_argument("--no-mcp", action="store_true", help="don't serve the run's tools over MCP")
+    iso.add_argument("--sidecar-image", metavar="IMAGE", help="image for the sidecars; needs python3 "
+                                                              "(default: python:3.12-alpine)")
+    iso.add_argument("--timeout", type=float, metavar="SECONDS", help="stop the agent after this long")
+    iso.add_argument("--max-minutes", type=float, default=24 * 60,
+                     help="after the agent exits, simulate at most this long (default: 1440)")
+    iso.add_argument("--report", metavar="PATH", help="save the run as JSON Lines")
+    iso.add_argument("--quiet", action="store_true", help="print the checks and findings without the timeline")
+    iso.set_defaults(fn=cmd_isolate, cmd=[])
+
     cap = sub.add_parser("capture", help="save an MCP server's tools/list as JSON (for flavours and parity)")
     src = cap.add_mutually_exclusive_group(required=True)
     src.add_argument("--command", help="command that starts the MCP server over stdio, in quotes")
@@ -579,7 +678,15 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("version", help="print the version")
     v.set_defaults(fn=lambda a: print(f"agentfixture {__version__}") or 0)
 
+    argv = sys.argv[1:] if argv is None else list(argv)
+    command: list[str] | None = None
+    first = next((a for a in argv if not a.startswith("-")), None)
+    if first == "isolate" and "--" in argv:  # everything after -- is the agent's command, untouched
+        cut = argv.index("--")
+        argv, command = argv[:cut], argv[cut + 1:]
     args = p.parse_args(argv)
+    if command is not None:
+        args.cmd = command
     if not getattr(args, "fn", None):
         p.print_help()
         return 0
