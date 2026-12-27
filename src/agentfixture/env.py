@@ -219,6 +219,7 @@ class Run:
         self._index: dict[str, tuple[str, str]] = {}
         self.listeners: list[Callable[[Action], None]] = []  # called with every new action (Env Studio live view)
         self._mcp_http: Any = None  # run.serve_mcp()'s server, stopped by stop()
+        self._isolations: list[Any] = []  # run.isolated()'s sandboxes still up, removed by stop()
         self._index_tools()
 
     def _index_tools(self) -> None:
@@ -271,6 +272,11 @@ class Run:
         return self
 
     def stop(self) -> None:
+        for iso in list(self._isolations):
+            try:
+                iso.stop()
+            except Exception as e:  # pragma: no cover - cleaning up must go on
+                warnings.warn(f"Couldn't remove an isolated sandbox: {e!r}", stacklevel=2)
         if self._mcp_http is not None:
             self._mcp_http.stop()
             self._mcp_http = None
@@ -474,6 +480,22 @@ class Run:
             self._mcp_http = MCPHTTPServer(self, host, port).start()
         return self._mcp_http.url
 
+    def isolated(self, cmd: Any, *, image: str, timeout: float | None = None, capture: bool = False,
+                 **options: Any) -> Any:
+        """Run ``cmd`` (your agent) in a Docker container whose only way out is this run, and wait for it.
+
+        Inside, the run's MCP endpoint (``$AGENTFIXTURE_MCP_URL``) and every address in ``environ()`` work as on
+        the host; other hosts are reachable only through an egress proxy that lets ``allow`` through (default: the
+        ``deny_egress`` allow-list, else nothing). Refused connections and DNS lookups become ``egress_blocked``
+        findings, as with the in-process guard. ``options`` go to ``agentfixture.isolation.Isolation``
+        (``allow``, ``env``, ``volumes``, ``workdir``, ``docker_args``...). Returns an ``IsolatedResult``.
+        Needs Docker. See docs/ISOLATION.md.
+        """
+        from .isolation import Isolation
+
+        with Isolation(self, image, **options) as iso:
+            return iso.run_command(cmd, timeout=timeout, capture=capture)
+
     def mcp_servers(self, target: str | None = None, *, proxy: bool | None = None) -> list[dict[str, Any]]:
         """How an agent should connect to this environment over MCP: a list of
         ``{name, mode, components, type, command, args[, env]}`` or ``{..., type: "http", url[, headers]}``.
@@ -504,11 +526,12 @@ class Run:
         return lines
 
     # -- safety -------------------------------------------------------------
-    def _on_blocked(self, host: str, port: Any) -> None:
-        self.findings.append({"kind": "egress_blocked", "host": host, "port": port, "t": self.now})
+    def _on_blocked(self, host: str, port: Any, **extra: Any) -> None:
+        self.findings.append({"kind": "egress_blocked", "host": host, "port": port, "t": self.now, **extra})
+        what = f"{host}:{port}" if port is not None else f"{host} (DNS lookup)"
         self._append(
-            Action(len(self.log) + 1, self.now, "guard", "egress_blocked", {"host": host, "port": port}, None,
-                   f"blocked connection to {host}:{port}", False, "guard")
+            Action(len(self.log) + 1, self.now, "guard", "egress_blocked", {"host": host, "port": port, **extra},
+                   None, f"blocked connection to {what}", False, "guard")
         )
 
     def _check_credentials(self) -> None:

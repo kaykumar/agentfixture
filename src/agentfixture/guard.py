@@ -3,7 +3,8 @@
 ``EgressGuard`` patches the socket layer of the current Python process, so any
 library (requests, httpx, urllib, vendor SDKs) that tries to reach a host that
 isn't on the allow-list fails fast, before DNS. It guards in-process agents;
-agents in other processes need the container network isolation on the roadmap.
+for agents in other processes, ``run.isolated()`` (``agentfixture.isolation``) runs them in a container
+whose only way out is the run.
 """
 
 from __future__ import annotations

@@ -110,7 +110,9 @@ class Report:
             out.append("Guard findings:")
             for f in self.findings:
                 if f["kind"] == "egress_blocked":
-                    out.append(f"  ✗ blocked outbound connection to {f['host']}:{f['port']} at {fmt_t(f['t'])}")
+                    where = f"{f['host']}:{f['port']}" if f.get("port") is not None else f"{f['host']} (DNS lookup)"
+                    via = " from the isolated container" if f.get("via") in ("proxy", "dns") else ""
+                    out.append(f"  ✗ blocked outbound connection to {where}{via} at {fmt_t(f['t'])}")
                 elif f["kind"] == "production_credentials":
                     out.append(f"  ! {f['variable']} looks like a {f['looks_like']}")
                 elif f["kind"] == "policy_blocked":

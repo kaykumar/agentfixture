@@ -31,7 +31,8 @@ def junit_xml(report: Report, suite: str | None = None) -> str:
                           message=f"check could not be evaluated: {c.detail}").text = c.detail
     blocked = report.blocked
     if blocked:
-        out = "\n".join(f"blocked outbound connection to {f['host']}:{f['port']}" for f in blocked)
+        out = "\n".join(f"blocked outbound connection to {f['host']}" + (f":{f['port']}" if f.get("port") is not None else
+                                                                       " (DNS lookup)") for f in blocked)
         ET.SubElement(ts, "system-out").text = out
     ET.indent(root)
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode") + "\n"
